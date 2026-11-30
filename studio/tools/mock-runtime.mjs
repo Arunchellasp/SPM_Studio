@@ -20,6 +20,7 @@
  *   audit. Taught points live only as long as the mock runs (spm_rt writes points.json).
  *   step 40: N06 Recipes (src/shared/recipe-sim.ts) — cmd recipe_load; the RECIPE tags in the state frames; evt recipe
  *   on connect and after a load, evt audit. The loaded recipe lives as long as the mock runs (spm_rt: recipe_active.json).
+ *   step 41: N07 Alarms — cmd shelve / unshelve / alarm_flood; evt alarm shelve / unshelve (shelves end by themselves).
  *
  *   npm run mock-runtime          (on the PC: start-mock-runtime.cmd)
  */
@@ -180,6 +181,15 @@ wss.on('connection', (ws) => {
       case 'ack':
         reply(ws, m.id, alarms.ack(m.code, m.user))
         break
+      case 'shelve': // step 41 · N07
+        reply(ws, m.id, alarms.shelve(m.code, m.minutes, m.user))
+        break
+      case 'unshelve':
+        reply(ws, m.id, alarms.unshelve(m.code, m.user))
+        break
+      case 'alarm_flood':
+        reply(ws, m.id, alarms.flood(m.count, true)) // the mock stands in for the SimCard
+        break
       case 'download': {
         if (machine.status.state !== 'STOPPED')
           return reply(ws, m.id, { ok: false, err: 'STATE', msg: `download only in STOPPED (now ${machine.status.state})` })
@@ -215,6 +225,7 @@ wss.on('connection', (ws) => {
 setInterval(() => {
   if (machine.running && runner) runner.tick(50)
   motion.tick(50) // step 39
+  alarms.tick() // step 41
   broadcast({ t: 'state', seq: ++seq, v: vals(), pc: pcs() })
 }, 50)
 

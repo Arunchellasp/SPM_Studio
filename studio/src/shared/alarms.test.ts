@@ -15,7 +15,7 @@ describe('alarm events → alarm list (step 33)', () => {
       priority: 1,
       time: '12:37:51'
     })
-    expect(r).toEqual({ alarms: [W0310, E1202] })
+    expect(r).toEqual({ alarms: [W0310, { ...E1202, first_out: false }] }) // step 41: W0310 was active — not the first
   })
 
   it('U-33.2 ack and clear: the alarm leaves only when both happened; each writes an event line', () => {
@@ -41,7 +41,7 @@ describe('alarm events → alarm list (step 33)', () => {
       priority: 1,
       time: '12:41:00'
     })
-    expect(again.alarms).toEqual([{ ...E1202, time: '12:41:00' }])
+    expect(again.alarms).toEqual([{ ...E1202, time: '12:41:00', first_out: true }]) // step 41: nothing else active
     expect(applyAlarm([W0310], { ev: 'alarm', act: 'ack', code: 'X9999', time: '12:00:00', by: 'x' })).toEqual({ alarms: [W0310] })
   })
 

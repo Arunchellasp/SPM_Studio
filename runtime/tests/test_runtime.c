@@ -254,6 +254,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_io.c"
 #include "test_motion.c"
 #include "test_recipe.c"
+#include "test_alarm.c"
 
 int main(void)
 {
@@ -303,5 +304,10 @@ int main(void)
     RUN_TEST(test_U40_3_load_only_when_not_running_all_values_in_one_cycle);
     RUN_TEST(test_U40_4_link_recipe_load_decode_evt_recipe_audit_line);
     RUN_TEST(test_U40_5_recipe_active_json_written_after_a_load_read_at_start_up);
+    RUN_TEST(test_U41_1_isa_18_2_state_machine_and_first_out);
+    RUN_TEST(test_U41_2_shelving_rules_ack_refused_while_shelved);
+    RUN_TEST(test_U41_3_shelving_ends_by_itself);
+    RUN_TEST(test_U41_4_flood_test_simcard_only_one_first_out_conditions_go_after_60_s);
+    RUN_TEST(test_U41_5_link_shelve_decode_evt_shelve_until_list_on_connect);
     return UNITY_END();
 }

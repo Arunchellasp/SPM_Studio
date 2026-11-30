@@ -5,7 +5,7 @@ import { PriorityIcon } from '../../components/priority-icon.view'
 import { Table, type Column } from '../../components/table.view'
 import { toast } from '../../stores/feedback.store'
 import { useUi } from '../../stores/ui.store'
-import { ackView, alarmStateText } from '../alarms/alarms'
+import { ackView, alarmStateText, shownAlarms } from '../alarms/alarms'
 import { useLive } from '../../stores/live.store'
 import './overview.css'
 
@@ -18,7 +18,7 @@ type Row = { kind: 'alarm'; a: Alarm } | { kind: 'event'; e: MachineEvent; n: nu
  * Columns as drawn: P 60 · Code 120 · Time 170 · Message 900 · State 220 · Action 200.
  */
 export function AlarmCard(): React.JSX.Element {
-  const alarms = useUi((s) => s.alarms)
+  const alarms = shownAlarms(useUi((s) => s.alarms)) // step 41: shelved ones are in N07 › Shelved
   const events = useUi((s) => s.events)
   const ackAlarm = useUi((s) => s.ackAlarm)
   const role = useUi((s) => s.userRole)

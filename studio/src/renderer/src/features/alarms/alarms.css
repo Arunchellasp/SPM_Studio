@@ -11,7 +11,125 @@
 .n07-table .prio {
   vertical-align: middle;
 }
-.n07-note {
+.n07-note,
+.n07-empty {
   margin: var(--gap) 0 0;
   color: var(--muted);
+}
+
+/* step 41: N07 — the list on top, the selected alarm's rationalization and the chattering report below */
+.n07-active,
+.n07-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.n07-history {
+  flex-direction: row;
+  align-items: flex-start;
+}
+.n07-history > .n07-card {
+  flex: 1 1 auto;
+}
+.n07-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 900fr) minmax(0, 880fr);
+  gap: var(--gap);
+  width: var(--n07-list-w);
+  max-width: 100%;
+}
+.n07-pick {
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: var(--radius-input);
+  cursor: pointer;
+}
+.n07-pick:hover {
+  background: var(--hover);
+}
+.n07-pick:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.n07-pick[aria-pressed='true'] {
+  background: var(--accent-lt);
+  color: var(--accent-text);
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.n07-flood {
+  color: var(--error);
+  font-weight: 700;
+}
+.n07-help {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+.n07-help dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+.n07-help dd {
+  margin: 0;
+}
+.n07-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+.n07-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.n07-bars li {
+  display: grid;
+  grid-template-columns: 80px 1fr 48px;
+  align-items: center;
+  gap: 10px;
+}
+.n07-bar-code {
+  font-weight: 600;
+}
+.n07-bar {
+  height: 14px;
+  background: var(--field-disabled-bg);
+  border-radius: 2px;
+}
+.n07-bar span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+  border-radius: 2px;
+}
+.n07-bar-n {
+  text-align: right;
+}
+.n07-top {
+  min-width: 360px;
+}
+.n07-filter {
+  margin-bottom: 10px;
+  max-width: 260px;
+}
+
+/* a flood must not push the rationalization off the screen: the list scrolls, its header stays */
+.n07-scroll {
+  max-height: 46vh;
+  overflow: auto;
+}
+.n07-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }

@@ -62,15 +62,23 @@ int pack_command(PackState s, PackCmd c, PackState *next, char *reason, size_t c
 int pack_abort(PackState s, PackState *next);
 int pack_mode_ok(PackState s, char *reason, size_t cap);
 
-/* alarms — the list rule of shared/alarms.ts applyAlarm (raise · ack · clear) */
+/* alarms — the list rule of shared/alarms.ts applyAlarm (raise · ack · clear · step 41: shelve · unshelve)
+ * ISA-18.2 states: active + unacked = Unack · active + acked = Acked · not active + unacked = RTN Unack ·
+ * shelved = Shelved (time-limited, it ends by itself) · not in the list = Normal */
 #define ALARM_MAX 64
-typedef enum AlarmAct { AL_RAISE, AL_ACK, AL_CLEAR } AlarmAct;
+typedef enum AlarmAct { AL_RAISE, AL_ACK, AL_CLEAR, AL_SHELVE, AL_UNSHELVE } AlarmAct;
+#define SHELVE_MAX_MIN 480 /* 8 h: shelving is always time-limited (ISA-18.2) */
 typedef struct AlarmEntry {
     char code[16];
     const char *text; /* static (the alarm table) */
     uint8_t priority;
     char time[9]; /* hh:mm:ss — stamped on the comm side */
     uint8_t acked, active;
+    uint8_t first_out; /* step 41: raised while no other alarm was active and unshelved — the cause of a burst */
+    uint8_t shelved;
+    uint64_t until;    /* shelved until — RT list: µs of the monotonic clock · comm list: wall ms */
+    uint64_t since;    /* comm list: wall ms of the raise (the Duration column) */
+    char by[48];       /* shelved by */
 } AlarmEntry;
 typedef struct AlarmList {
     AlarmEntry a[ALARM_MAX];
@@ -84,11 +92,14 @@ const AlarmDef *alarm_def(const char *code); /* the SimCard demo alarms (as the 
 const AlarmEntry *alarm_find(const AlarmList *l, const char *code);
 int alarm_has(const AlarmList *l, const char *code); /* in the list and active */
 void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text, uint8_t priority, const char *time);
+void alarm_shelve(AlarmList *l, const char *code, uint64_t until, const char *by); /* step 41 */
+void alarm_unshelve(AlarmList *l, const char *code); /* active: a new ack is needed · gone meanwhile: out of the list */
 
 /* comm → RT: commands (many producers on the comm side under a lock, one consumer: the RT cycle, lock-free) */
 typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_FORCE, OP_UNFORCE, OP_UNFORCE_ALL,
                OP_JOG, OP_HALT, OP_HOME, OP_POWER, OP_AXIS_RESET, OP_MOVE, OP_MOVE_POINT, OP_TEACH, /* step 39 · N05 Motion */
                OP_RECIPE_LOAD, /* step 40 · N06 Recipes */
+               OP_SHELVE, OP_UNSHELVE, OP_ALARM_FLOOD, /* step 41 · N07 Alarms */
                OP_COUNT } CmdOp;
 /* step 40 · N06: a recipe to load — checked against tags.json on the comm side (names, kind, type, min / max),
  * applied in one RT cycle (only when the program is not running), handed back with the values it replaced */
@@ -230,6 +241,7 @@ typedef struct Machine {
     EvRing *out;
     uint8_t demo;                                  /* SimCard alarm demo (config sim.demo_alarms) */
     uint64_t t_w0310, t_w0310_clear, t_e1202; /* demo timers, µs; 0 = off */
+    uint64_t t_flood_clear; uint8_t n_flood;  /* step 41: the SimCard flood test — its alarms clear after 60 s */
 } Machine;
 void machine_init(Machine *m, EvRing *out, int demo);
 void machine_bind(Machine *m, TagDB *db, Card *card); /* step 37: the flows' tags and card */

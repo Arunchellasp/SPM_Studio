@@ -1,6 +1,6 @@
 import { Button } from '../components/button.view'
 import { PriorityIcon } from '../components/priority-icon.view'
-import { ackView, topAlarm } from '../features/alarms/alarms'
+import { ackView, shownAlarms, topAlarm } from '../features/alarms/alarms'
 import { useLive } from '../stores/live.store'
 import { useUi } from '../stores/ui.store'
 
@@ -10,7 +10,7 @@ import { useUi } from '../stores/ui.store'
  * Step 33: the alarms come from the runtime, and Ack is a command to it.
  */
 export function AlarmBanner(): React.JSX.Element {
-  const alarms = useUi((s) => s.alarms)
+  const alarms = shownAlarms(useUi((s) => s.alarms)) // step 41: a shelved alarm is out of sight
   const ack = useUi((s) => s.ackTopAlarm)
   const openScreen = useUi((s) => s.openScreen)
   const role = useUi((s) => s.userRole)

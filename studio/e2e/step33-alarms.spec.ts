@@ -16,13 +16,10 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('runtime-link')).toHaveText('Online · 1.00 ms')
 })
 
-test('UI-33.1 N07 lists the runtime alarms like the banner (P1 first); the other tabs wait for step 41', async ({ page }) => {
+test('UI-33.1 N07 lists the runtime alarms like the banner (P1 first); since step 41 the other tabs are open', async ({ page }) => {
   await openN07(page)
   await expect(page.getByRole('tab', { name: 'Active (2)' })).toHaveAttribute('aria-selected', 'true')
-  for (const t of ['History', 'Top 10', 'Shelved']) {
-    await expect(page.getByRole('tab', { name: t })).toBeDisabled()
-    await expect(page.getByRole('tab', { name: t })).toHaveAttribute('title', /step 41/)
-  }
+  for (const t of ['History', 'Top 10', 'Shelved (0)']) await expect(page.getByRole('tab', { name: t })).toBeEnabled()
   await expect(n07(page).getByRole('row').nth(1)).toContainText('E1202')
   await expect(n07(page).getByRole('row').nth(2)).toContainText('W0310')
   await expect(rowOf(n07(page), 'E1202')).toContainText('Active · unacked')

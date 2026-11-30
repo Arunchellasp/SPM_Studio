@@ -28,6 +28,10 @@ const api: StudioApi = {
     build: (download) => ipcRenderer.invoke(IPC.projectBuild, { download }),
     saveRecipe: (recipe) => ipcRenderer.invoke(IPC.projectSaveRecipe, recipe)
   },
+  alarms: {
+    list: (q) => ipcRenderer.invoke(IPC.alarmHistory, q),
+    top: (days) => ipcRenderer.invoke(IPC.alarmTop, { days })
+  },
   onMenu: (cb) => subscribe(IPC.menuCommand, cb)
 }
 

@@ -77,7 +77,7 @@ useLive.subscribe((l, prev) => {
   const a = e && l.events !== prev.events ? alarmFrom(e) : null
   if (a)
     useUi.setState((s) => {
-      const r = applyAlarm(s.alarms, a)
+      const r = applyAlarm(s.alarms, a, typeof e.ts === 'number' ? e.ts : Date.now()) // step 41: since = when it was raised
       return { alarms: sortAlarms(r.alarms), events: r.line ? [r.line, ...s.events] : s.events }
     })
 })

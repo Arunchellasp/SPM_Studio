@@ -208,7 +208,7 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
     }
     const a = alarmFrom(e)
     if (a) {
-      this.alarms = applyAlarm(this.alarms ?? [], a).alarms // the same rule as the screens
+      this.alarms = applyAlarm(this.alarms ?? [], a, typeof e.ts === 'number' ? e.ts : Date.now()).alarms // the same rule as the screens
       this.alarmTs = e.ts
     }
   }

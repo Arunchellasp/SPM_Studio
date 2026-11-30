@@ -23,7 +23,9 @@ describe('stand-in runtime: alarms (step 33)', () => {
         priority: 1,
         time: '13:05:09',
         acked: false,
-        active: true
+        active: true,
+        first_out: true, // step 41
+        since: new Date(2026, 10, 25, 13, 5, 9).getTime()
       }
     ])
     expect(book.ack('E1202', 'A. Engineer')).toEqual({ ok: true })

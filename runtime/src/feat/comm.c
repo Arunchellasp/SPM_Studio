@@ -53,7 +53,7 @@ static char *buf_done(Buf *b, int rc)
 /* ---------------------------------------------------------------- decode: one text frame from the studio */
 static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all",
                                               "jog", "halt", "home", "power", "axis_reset", "move", "move_point", "teach",
-                                              "recipe_load"};
+                                              "recipe_load", "shelve", "unshelve", "alarm_flood"};
 
 static void bad(Msg *m, const char *err, const char *fmt, ...)
 {
@@ -130,6 +130,22 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
         case OP_DOWNLOAD:
             m->rt = cJSON_DetachItemFromObjectCaseSensitive(root, "rt");
             break;
+        case OP_SHELVE: /* step 41 · N07 */
+        case OP_UNSHELVE:
+        case OP_ALARM_FLOOD: {
+            const cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code"), *user = cJSON_GetObjectItemCaseSensitive(root, "user");
+            const cJSON *num = cJSON_GetObjectItemCaseSensitive(root, k == OP_SHELVE ? "minutes" : "count");
+            if (k != OP_ALARM_FLOOD) js_string(code, m->cmd.code, sizeof m->cmd.code);
+            if (cJSON_IsString(user)) snprintf(m->cmd.user, sizeof m->cmd.user, "%s", user->valuestring);
+            if (k != OP_UNSHELVE) {
+                if (!cJSON_IsNumber(num)) {
+                    bad(m, "VALUE", "%s must be a number", k == OP_SHELVE ? "minutes" : "count");
+                    break;
+                }
+                m->cmd.value = num->valuedouble;
+            }
+            break;
+        }
         case OP_RECIPE_LOAD: { /* step 40: the shape here; names, kinds and limits against tags.json in on_data */
             const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "recipe"), *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
             int okid = cJSON_IsString(rid) && rid->valuestring[0] && strlen(rid->valuestring) < sizeof m->cmd.code;
@@ -431,11 +447,11 @@ char *msg_machine(uint64_t ts, uint8_t state, uint8_t mode, const char *prog)
     rc |= buf_str(&b, "}");
     return buf_done(&b, rc);
 }
-static const char *const ACT_NAMES[] = {"raise", "ack", "clear"};
+static const char *const ACT_NAMES[] = {"raise", "ack", "clear", "shelve", "unshelve"};
 char *msg_alarm(uint64_t ts, const Ev *e, const char *time)
 {
     Buf b = {0};
-    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ts\":%llu,\"ev\":\"alarm\",\"act\":\"%s\",\"code\":", (unsigned long long)ts, ACT_NAMES[e->act % 3]);
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ts\":%llu,\"ev\":\"alarm\",\"act\":\"%s\",\"code\":", (unsigned long long)ts, ACT_NAMES[e->act % 5]);
     rc |= json_esc(&b, e->code);
     if (e->act == AL_RAISE) {
         rc |= buf_str(&b, ",\"text\":");
@@ -444,10 +460,12 @@ char *msg_alarm(uint64_t ts, const Ev *e, const char *time)
     }
     rc |= buf_str(&b, ",\"time\":");
     rc |= json_esc(&b, time);
-    if (e->act == AL_ACK) {
+    if (e->act == AL_ACK || e->act == AL_SHELVE || e->act == AL_UNSHELVE) {
         rc |= buf_str(&b, ",\"by\":");
         rc |= json_esc(&b, e->by);
     }
+    if (e->act == AL_SHELVE) /* step 41: until = wall ms */
+        rc |= buf_fmt(&b, ",\"minutes\":%d,\"until\":%llu", (int)e->val, (unsigned long long)(ts + (uint64_t)(e->val * 60000.0)));
     rc |= buf_str(&b, "}");
     return buf_done(&b, rc);
 }
@@ -463,7 +481,15 @@ char *msg_alarms(uint64_t ts, const AlarmList *l)
         rc |= json_esc(&b, a->text ? a->text : a->code);
         rc |= buf_fmt(&b, ",\"priority\":%u,\"time\":", a->priority);
         rc |= json_esc(&b, a->time);
-        rc |= buf_fmt(&b, ",\"acked\":%s,\"active\":%s}", a->acked ? "true" : "false", a->active ? "true" : "false");
+        rc |= buf_fmt(&b, ",\"acked\":%s,\"active\":%s,\"first_out\":%s", a->acked ? "true" : "false", a->active ? "true" : "false",
+                      a->first_out ? "true" : "false");
+        if (a->since) rc |= buf_fmt(&b, ",\"since\":%llu", (unsigned long long)a->since); /* step 41 */
+        if (a->shelved) {
+            rc |= buf_str(&b, ",\"shelved\":{\"by\":");
+            rc |= json_esc(&b, a->by);
+            rc |= buf_fmt(&b, ",\"until\":%llu}", (unsigned long long)a->until);
+        }
+        rc |= buf_str(&b, "}");
     }
     rc |= buf_str(&b, "]}");
     return buf_done(&b, rc);
@@ -1048,7 +1074,13 @@ void comm_pump(Comm *c)
             broadcast(c, msg_machine(ts, e.state, e.mode, e.prog));
             break;
         case EV_ALARM:
-            alarm_apply(&c->alarms, (AlarmAct)e.act, e.code, e.text, e.priority, time);
+            if (e.act == AL_SHELVE) alarm_shelve(&c->alarms, e.code, ts + (uint64_t)(e.val * 60000.0), e.by); /* step 41: the mirror keeps wall ms */
+            else if (e.act == AL_UNSHELVE) alarm_unshelve(&c->alarms, e.code);
+            else alarm_apply(&c->alarms, (AlarmAct)e.act, e.code, e.text, e.priority, time);
+            if (e.act == AL_RAISE) {
+                AlarmEntry *ra = (AlarmEntry *)alarm_find(&c->alarms, e.code);
+                if (ra) ra->since = ts;
+            }
             broadcast(c, msg_alarm(ts, &e, time));
             break;
         case EV_STEP:
@@ -1135,7 +1167,7 @@ void comm_pump(Comm *c)
         if (e.type == EV_MACHINE)
             c->c.log("machine %s · %s%s%s", pack_state_name((PackState)e.state), pack_mode_name((PackMode)e.mode), e.prog[0] ? " · program " : "", e.prog);
         else if (e.type == EV_ALARM)
-            c->c.log("alarm %s %s%s%s", ACT_NAMES[e.act % 3], e.code, e.by[0] ? " by " : "", e.by);
+            c->c.log("alarm %s %s%s%s", ACT_NAMES[e.act % 5], e.code, e.by[0] ? " by " : "", e.by);
         else if (e.type == EV_FORCE && e.tag >= 0 && e.tag < c->c.db->n) {
             char v[32];
             if (e.is_bool) snprintf(v, sizeof v, "%s", e.val != 0.0 ? "TRUE" : "FALSE");

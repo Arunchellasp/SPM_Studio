@@ -110,7 +110,7 @@ static void test_U36_2_encode_the_same_json_as_the_mock_runtime(void)
     ASSERT_JSON("{\"t\":\"evt\",\"ts\":1,\"ev\":\"alarms\",\"list\":[]}", msg_alarms(1, &l));
     alarm_apply(&l, AL_RAISE, "E1202", "Plasma", 1, "08:00:00");
     ASSERT_JSON("{\"t\":\"evt\",\"ts\":1,\"ev\":\"alarms\",\"list\":[{\"code\":\"E1202\",\"text\":\"Plasma\",\"priority\":1,\"time\":\"08:00:00\","
-                "\"acked\":false,\"active\":true}]}",
+                "\"acked\":false,\"active\":true,\"first_out\":true}]}" /* step 41: + first_out */,
                 msg_alarms(1, &l));
     /* state: every value, then only the changed ones; BOOL as true / false, REAL as a number */
     TagDB db;

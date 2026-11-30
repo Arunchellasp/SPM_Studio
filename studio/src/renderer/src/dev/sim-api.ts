@@ -20,6 +20,7 @@ import { AlarmBook } from '@shared/alarm-sim'
 import { IoBook, isInputKind, type IoTag, type IoValue } from '@shared/io-sim'
 import { MotionBook, type MoTag } from '@shared/motion-sim'
 import { RecipeRuntime } from '@shared/recipe-sim'
+import { MemoryAlarmHistory, alarmRecorder } from '@shared/alarm-history'
 import type { RecipeTag } from '@shared/recipes'
 import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
@@ -85,7 +86,13 @@ export function installSimApi(): void {
     cycleMaxUs: 1000
   }
 
-  const emitEvent = (e: RuntimeEvent): void => eventCbs.forEach((cb) => cb(e))
+  // step 41: the alarm history of the simulator — every alarm event it sends, in memory (main: SQLite)
+  const history = new MemoryAlarmHistory()
+  const record = alarmRecorder((r) => history.add(r))
+  const emitEvent = (e: RuntimeEvent): void => {
+    record(e)
+    eventCbs.forEach((cb) => cb(e))
+  }
   // step 32: the same simulated PackML machine as the mock runtime
   const machine = new PackMachine((m) => {
     if (m.state === 'RESETTING') fresh() // Reset: every flow back to its Start
@@ -167,6 +174,7 @@ export function installSimApi(): void {
     if (status.link !== 'online' || runtime !== 'running') return // no frames from a stopped or hung runtime
     if (machine.running && runner) runner.tick(50)
     motion.tick(50) // step 39
+    alarms.tick() // step 41: shelves end, the flood's conditions go
     const state: RuntimeState = {
       seq: ++seq,
       values: io.apply({
@@ -210,6 +218,12 @@ export function installSimApi(): void {
         return io.unforceAll(args.user, current)
       case 'ack':
         return alarms.ack(args.code, args.user)
+      case 'shelve': // step 41 · N07
+        return alarms.shelve(args.code, args.minutes, args.user)
+      case 'unshelve':
+        return alarms.unshelve(args.code, args.user)
+      case 'alarm_flood':
+        return alarms.flood(args.count, true) // the browser simulator is a simulated card
       case 'download': {
         if (machine.status.state !== 'STOPPED')
           return { ok: false, err: 'STATE', msg: `download only in STOPPED (now ${machine.status.state})` }
@@ -245,6 +259,7 @@ export function installSimApi(): void {
   }
 
   const api: StudioApi = {
+    alarms: history,
     appInfo: async () => ({
       name: 'spm-studio',
       version: '0.1.0',

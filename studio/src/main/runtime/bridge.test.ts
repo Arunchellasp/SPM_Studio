@@ -122,7 +122,7 @@ describe('RuntimeBridge', () => {
     await fourth
     expect(bridge.getReplay()).toEqual([
       { t: 'evt', ts: 1, ev: 'machine', state: 'ABORTED', mode: 'Auto' },
-      { ev: 'alarms', ts: 1, list: [{ code: 'W0310', text: 'Glue level low', priority: 3, time: '13:00:00', acked: false, active: true }] }
+      { ev: 'alarms', ts: 1, list: [{ code: 'W0310', text: 'Glue level low', priority: 3, time: '13:00:00', acked: false, active: true, first_out: true, since: 1 }] } // step 41: + first_out, since
     ])
   })
 

@@ -20,6 +20,8 @@ export type Action =
   | 'recipe:edit'
   | 'recipe:approve'
   | 'recipe:load'
+  | 'alarm:shelve'
+  | 'alarm:flood'
   | 'mode:Auto'
   | 'mode:Manual'
   | 'mode:Maintenance'
@@ -38,6 +40,8 @@ const MAY: Record<Action, readonly Role[]> = {
   'recipe:edit': ['Technician', 'Engineer'], // step 40 · N06: drafts and asking for approval
   'recipe:approve': ['Engineer'], // step 40: approve / reject — and never one's own change (four eyes, shared/recipes.ts)
   'recipe:load': ['Operator', 'Technician', 'Engineer'], // step 40: a released recipe is an operator's choice (changeover)
+  'alarm:shelve': ['Technician', 'Engineer'], // step 41 · N07: shelving hides an alarm for a while — always time-limited
+  'alarm:flood': ['Engineer'], // step 41: the SimCard flood test (a test, not an operator's tool)
   'mode:Auto': ['Technician', 'Engineer'],
   'mode:Manual': ['Technician', 'Engineer'],
   'mode:Maintenance': ['Engineer']

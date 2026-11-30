@@ -21,6 +21,8 @@ import { RuntimeBridge } from './runtime/bridge'
 import { sendTo } from './window-send'
 import { openProject, saveRt, saveTags, saveProgram, saveRecipe } from './project/store'
 import type { RecipeFile } from '@shared/recipes'
+import { SqliteAlarmHistory } from './history/alarm-history-db'
+import { alarmRecorder } from '@shared/alarm-history'
 import { compile, describe as compileLine } from '@shared/compile'
 import { buildMenu } from './project/menu'
 import { exportTags, formatOf, importTags } from './project/exchange'
@@ -33,6 +35,8 @@ if (process.env.SPM_DISABLE_GPU === '1') app.disableHardwareAcceleration()
 
 let win: BrowserWindow | null = null
 const bridge = new RuntimeBridge(RUNTIME_URL)
+// step 41: the alarm history — opened when the app is ready (userData), fed by every alarm event of the runtime
+let alarmHistory: SqliteAlarmHistory | null = null
 /** folder of the open project; only main knows it, so the screens can never write elsewhere */
 let projectDir: string | null = null
 
@@ -173,6 +177,19 @@ function registerIpc(): void {
     return saveProgram(projectDir, p.data as unknown as ProgramFile)
   })
 
+  // step 41: the alarm history (SQLite)
+  const HistoryArgs = z.object({ code: z.string().max(32).optional(), limit: z.number().int().min(1).max(5000).optional() })
+  ipcMain.handle(IPC.alarmHistory, async (e, payload: unknown) => {
+    if (!trusted(e) || !alarmHistory) return []
+    const p = HistoryArgs.safeParse(payload ?? {})
+    return p.success ? alarmHistory.list(p.data) : []
+  })
+  ipcMain.handle(IPC.alarmTop, async (e, payload: unknown) => {
+    if (!trusted(e) || !alarmHistory) return []
+    const p = z.object({ days: z.number().min(1).max(366) }).safeParse(payload)
+    return p.success ? alarmHistory.top(p.data.days) : []
+  })
+
   // step 40: recipes/<id>.json — light shape check here, schema + values against tags.json in saveRecipe
   ipcMain.handle(IPC.projectSaveRecipe, async (e, payload: unknown): Promise<ProjectSaveResult> => {
     if (!trusted(e)) return { ok: false, errors: ['DENIED'] }
@@ -255,6 +272,13 @@ function registerIpc(): void {
 app.whenReady().then(() => {
   // deny every permission request (camera, notifications, …) by default
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
+  try {
+    alarmHistory = new SqliteAlarmHistory(joinPath(app.getPath('userData'), 'history', 'alarms.sqlite'))
+    const record = alarmRecorder((r) => alarmHistory?.add(r))
+    bridge.on('event', (ev) => record(ev))
+  } catch (err) {
+    console.error('alarm history not available:', (err as Error).message) // the app runs on; History / Top 10 stay empty
+  }
   registerIpc()
   Menu.setApplicationMenu(buildMenu((cmd) => sendTo(win, IPC.menuCommand, cmd), isDev))
   createWindow()
@@ -265,7 +289,11 @@ app.whenReady().then(() => {
   })
 })
 
-app.on('before-quit', () => bridge.stop())
+app.on('before-quit', () => {
+  bridge.stop()
+  alarmHistory?.close()
+  alarmHistory = null
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

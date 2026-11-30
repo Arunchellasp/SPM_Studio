@@ -16,7 +16,9 @@ export const IPC = {
   projectImport: 'project:import', // renderer → main (invoke): open dialog, read .xlsx / .csv → tags (step 22)
   projectSaveProgram: 'project:save-program', // renderer → main (invoke): check + write program.json (step 27)
   projectBuild: 'project:build', // renderer → main (invoke): compile the saved program → program.rt.json, optionally download (step 34)
-  projectSaveRecipe: 'project:save-recipe' // renderer → main (invoke): check + write recipes/<id>.json (step 40)
+  projectSaveRecipe: 'project:save-recipe', // renderer → main (invoke): check + write recipes/<id>.json (step 40)
+  alarmHistory: 'alarms:history', // renderer → main (invoke): the alarm history, newest first (step 41)
+  alarmTop: 'alarms:top' // renderer → main (invoke): Top 10 of the last days (step 41)
 } as const
 
 export interface AppInfo {
@@ -145,6 +147,8 @@ export interface StudioApi {
     /** step 40: writes recipes/<id>.json of the open project (schema + the values against tags.json) */
     saveRecipe(recipe: import('./recipes').RecipeFile): Promise<ProjectSaveResult>
   }
+  /** step 41: the alarm history (SQLite in main, memory in the browser simulator) */
+  alarms: import('./alarm-history').AlarmHistoryApi
   /** File menu (Ctrl+O, Ctrl+S) */
   onMenu(cb: (cmd: MenuCommand) => void): () => void
 }

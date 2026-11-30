@@ -81,10 +81,29 @@ int pack_mode_ok(PackState s, char *reason, size_t cap)
 static const AlarmDef ALARM_DEFS[] = {{"E1202", "Plasma ready signal lost during cleaning (station 2)", 1},
                                       {"W0310", "Glue level below 20 % (station 3)", 3},
                                       {"E9001", "A flow step could not run — machine aborted (details in the runtime log)", 1}};
+/* step 41: the SimCard flood test — F0001 … F0060, priorities 1 … 4 in turn (the texts are made once, static) */
+#define FLOOD_MAX 60
+static AlarmDef FLOOD_DEFS[FLOOD_MAX];
+static char FLOOD_CODE[FLOOD_MAX][8], FLOOD_TEXT[FLOOD_MAX][64];
+static const AlarmDef *flood_def(int i)
+{
+    if (!FLOOD_DEFS[i].code) {
+        snprintf(FLOOD_CODE[i], sizeof FLOOD_CODE[i], "F%04u", (unsigned)(i + 1) % 10000u);
+        snprintf(FLOOD_TEXT[i], sizeof FLOOD_TEXT[i], "Flood test alarm %d of the SimCard (station %d)", i + 1, i % 4 + 1);
+        FLOOD_DEFS[i].code = FLOOD_CODE[i];
+        FLOOD_DEFS[i].text = FLOOD_TEXT[i];
+        FLOOD_DEFS[i].priority = (uint8_t)(i % 4 + 1);
+    }
+    return &FLOOD_DEFS[i];
+}
 const AlarmDef *alarm_def(const char *code)
 {
     for (size_t i = 0; i < sizeof ALARM_DEFS / sizeof ALARM_DEFS[0]; i++)
         if (str_eq(code, ALARM_DEFS[i].code)) return &ALARM_DEFS[i];
+    if (code[0] == 'F' && strlen(code) == 5) {
+        int n = atoi(code + 1);
+        if (n >= 1 && n <= FLOOD_MAX) return flood_def(n - 1);
+    }
     return NULL;
 }
 const AlarmEntry *alarm_find(const AlarmList *l, const char *code)
@@ -111,8 +130,14 @@ void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text,
 {
     AlarmEntry *has = (AlarmEntry *)alarm_find(l, code);
     switch (act) {
-    case AL_RAISE: /* again while still in the list: active again, needs a new ack (it moves to the end) */
+    case AL_RAISE: { /* again while still in the list: active again, needs a new ack (it moves to the end) */
+        AlarmEntry keep; /* step 41: a shelved alarm stays shelved when it comes again */
+        memset(&keep, 0, sizeof keep);
+        if (has) keep = *has;
         alarm_remove(l, code);
+        uint8_t first = 1; /* first out: nothing else active and unshelved */
+        for (uint16_t i = 0; i < l->n; i++)
+            if (l->a[i].active && !l->a[i].shelved) first = 0;
         if (l->n < ALARM_MAX) {
             AlarmEntry *a = &l->a[l->n++];
             memset(a, 0, sizeof *a);
@@ -121,8 +146,15 @@ void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text,
             a->priority = priority;
             snprintf(a->time, sizeof a->time, "%s", time ? time : "");
             a->active = 1;
+            a->first_out = first;
+            if (keep.shelved) {
+                a->shelved = 1;
+                a->until = keep.until;
+                memcpy(a->by, keep.by, sizeof a->by);
+            }
         }
         break;
+    }
     case AL_ACK:
         if (!has) break;
         if (!has->active)
@@ -137,7 +169,30 @@ void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text,
         else
             has->active = 0;
         break;
+    case AL_SHELVE:
+    case AL_UNSHELVE: break; /* alarm_shelve / alarm_unshelve (they carry the time and who) */
     }
+}
+void alarm_shelve(AlarmList *l, const char *code, uint64_t until, const char *by)
+{
+    AlarmEntry *a = (AlarmEntry *)alarm_find(l, code);
+    if (!a) return;
+    a->shelved = 1;
+    a->until = until;
+    snprintf(a->by, sizeof a->by, "%s", by ? by : "");
+}
+void alarm_unshelve(AlarmList *l, const char *code)
+{
+    AlarmEntry *a = (AlarmEntry *)alarm_find(l, code);
+    if (!a) return;
+    if (!a->active) { /* its condition went while shelved: nothing left to show */
+        alarm_remove(l, code);
+        return;
+    }
+    a->shelved = 0; /* active: shown again, and it needs a new acknowledge */
+    a->acked = 0;
+    a->until = 0;
+    a->by[0] = 0;
 }
 
 /* ---------------------------------------------------------------- command queue: many producers (locked by the caller), one consumer */
@@ -259,6 +314,20 @@ static void emit_alarm_full(Machine *m, AlarmAct act, const char *code, const ch
     }
     if (by) snprintf(e.by, sizeof e.by, "%s", by);
     alarm_apply(&m->alarms, act, code, e.text, e.priority, NULL);
+    evr_push(m->out, &e);
+}
+/* step 41: shelve for minutes (until = now + minutes on the RT clock) · unshelve (by a person, or "expired") */
+static void emit_shelf(Machine *m, AlarmAct act, const char *code, double minutes, const char *by, uint64_t now)
+{
+    Ev e;
+    memset(&e, 0, sizeof e);
+    e.type = EV_ALARM;
+    e.act = (uint8_t)act;
+    snprintf(e.code, sizeof e.code, "%s", code);
+    snprintf(e.by, sizeof e.by, "%s", by && by[0] ? by : "unknown user");
+    e.val = minutes;
+    if (act == AL_SHELVE) alarm_shelve(&m->alarms, code, now + (uint64_t)(minutes * 60e6), e.by);
+    else alarm_unshelve(&m->alarms, code);
     evr_push(m->out, &e);
 }
 static void emit_alarm(Machine *m, AlarmAct act, const char *code, const char *by)
@@ -567,6 +636,9 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
         if (!a) {
             snprintf(why, sizeof why, "no alarm %s in the list", c->code);
             emit_res(m, c, 0, "ALARM", why);
+        } else if (a->shelved) { /* step 41 */
+            snprintf(why, sizeof why, "%s is shelved — unshelve it first", c->code);
+            emit_res(m, c, 0, "ALARM", why);
         } else if (a->acked) {
             snprintf(why, sizeof why, "%s is already acknowledged", c->code);
             emit_res(m, c, 0, "ALARM", why);
@@ -574,6 +646,45 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
             emit_alarm(m, AL_ACK, c->code, c->user[0] ? c->user : "unknown user");
             emit_res(m, c, 1, NULL, NULL);
         }
+        return;
+    }
+    case OP_SHELVE:
+    case OP_UNSHELVE: { /* step 41 · N07: shelving is time-limited; the RT clock ends it (machine_tick) */
+        const AlarmEntry *a = alarm_find(&m->alarms, c->code);
+        if (!a) {
+            snprintf(why, sizeof why, "no alarm %s in the list", c->code);
+            emit_res(m, c, 0, "ALARM", why);
+        } else if (c->op == OP_UNSHELVE && !a->shelved) {
+            snprintf(why, sizeof why, "%s is not shelved", c->code);
+            emit_res(m, c, 0, "ALARM", why);
+        } else if (c->op == OP_SHELVE && a->shelved) {
+            snprintf(why, sizeof why, "%s is shelved already (by %s)", c->code, a->by);
+            emit_res(m, c, 0, "ALARM", why);
+        } else if (c->op == OP_SHELVE && (c->value < 1 || c->value > SHELVE_MAX_MIN || c->value != (double)(int)c->value)) {
+            snprintf(why, sizeof why, "shelve for 1 … %d whole minutes (%d h at most)", SHELVE_MAX_MIN, SHELVE_MAX_MIN / 60);
+            emit_res(m, c, 0, "VALUE", why);
+        } else {
+            emit_shelf(m, (AlarmAct)(c->op == OP_SHELVE ? AL_SHELVE : AL_UNSHELVE), c->code, c->value, c->user, now);
+            emit_res(m, c, 1, NULL, NULL);
+        }
+        return;
+    }
+    case OP_ALARM_FLOOD: { /* step 41: n alarms at once on the SimCard — is the screen still readable? */
+        if (!m->card || !str_eq(m->card->vt->name, "SimCard")) {
+            emit_res(m, c, 0, "SIM_ONLY", "the alarm flood test runs on the SimCard only");
+            return;
+        }
+        if (c->value < 1 || c->value > FLOOD_MAX || c->value != (double)(int)c->value) {
+            snprintf(why, sizeof why, "a flood of 1 … %d alarms", FLOOD_MAX);
+            emit_res(m, c, 0, "VALUE", why);
+            return;
+        }
+        int n = (int)c->value;
+        for (int i = 0; i < n; i++) emit_alarm(m, AL_RAISE, flood_def(i)->code, NULL);
+        m->n_flood = (uint8_t)(n > m->n_flood ? n : m->n_flood);
+        m->t_flood_clear = now + 60000000u; /* their conditions go after 60 s; the acks stay to be done */
+        emit_log(m, "alarm flood test: %d alarms raised by %s", n, c->user[0] ? c->user : "unknown user");
+        emit_res(m, c, 1, NULL, NULL);
         return;
     }
     case OP_RECIPE_LOAD: { /* step 40 · N06: the values of a released recipe, all in this one cycle */
@@ -726,6 +837,18 @@ void machine_tick(Machine *m, uint64_t now)
 {
     if (m->acting_until && now >= m->acting_until) set_state(m, pack_settle(m->state), now);
     if (m->card && m->db) motion_tick(m, now); /* step 39: axis states, jog deadman, homing done */
+    for (uint16_t i = 0; i < m->alarms.n; i++) /* step 41: a shelf ends by itself */
+        if (m->alarms.a[i].shelved && now >= m->alarms.a[i].until) {
+            char code[16];
+            snprintf(code, sizeof code, "%s", m->alarms.a[i].code);
+            emit_shelf(m, AL_UNSHELVE, code, 0, "expired", now);
+            break; /* the list moved: the next one in the next cycle */
+        }
+    if (m->t_flood_clear && now >= m->t_flood_clear) {
+        for (int i = 0; i < m->n_flood; i++) alarm_clear_if(m, flood_def(i)->code);
+        m->t_flood_clear = 0;
+        m->n_flood = 0;
+    }
     if (m->t_w0310 && now >= m->t_w0310) {
         m->t_w0310 = 0;
         if (!alarm_has(&m->alarms, "W0310")) {
