@@ -39,7 +39,12 @@ export function kpis(r: Report): Kpi[] {
       id: 'performance',
       label: 'Performance',
       value: pct(o.performance),
-      note: o.performance === null ? 'set production.ideal_cycle_ms' : 'ideal cycle × parts / run time'
+      note:
+        o.performance === null
+          ? 'set production.ideal_cycle_ms'
+          : o.performance > 1
+            ? 'faster than the ideal cycle: check production.ideal_cycle_ms'
+            : 'ideal cycle × parts / run time'
     },
     { id: 'quality', label: 'Quality', value: pct(o.quality), note: `${o.total - o.good} NG of ${o.total}` },
     { id: 'output', label: 'Output', value: pcs(o.total), note: `${o.good} good` },

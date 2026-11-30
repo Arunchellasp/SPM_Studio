@@ -285,14 +285,17 @@ export function hoursOf(
   win: Window,
   now: number,
   counts: ReadonlyMap<number, { count: number; ng: number }>,
-  idealMs: number | null
+  idealMs: number | null,
+  spans: readonly Span[] = []
 ): HourRow[] {
   const end = Math.min(win.to, now)
   const out: HourRow[] = []
   for (let h = hourOf(win.from); h < end; h = hourOf(h + 3_900_000)) {
-    const span = Math.min(h + 3_600_000, end) - Math.max(h, win.from)
+    // the target counts only planned time (not OFF) in this hour: a machine that was switched off has no target
+    const [a, b] = [Math.max(h, win.from), Math.min(h + 3_600_000, end)]
+    const planned = spans.filter((x) => x.state !== 'OFF').reduce((t, x) => t + Math.max(0, Math.min(b, x.to) - Math.max(a, x.from)), 0)
     const c = counts.get(h) ?? { count: 0, ng: 0 }
-    out.push({ hour: h, label: hourLabel(h), count: c.count, ng: c.ng, target: idealMs ? Math.floor(span / idealMs) : null })
+    out.push({ hour: h, label: hourLabel(h), count: c.count, ng: c.ng, target: idealMs ? Math.floor(planned / idealMs) : null })
   }
   return out
 }
@@ -321,7 +324,7 @@ export function buildReport(d: ProdData, win: Window, now: number, idealMs: numb
     now,
     oee,
     avgCycleMs: parts.length ? parts.reduce((a, p) => a + p.cycle_ms, 0) / parts.length : null,
-    perHour: hoursOf(win, now, counts, idealMs),
+    perHour: hoursOf(win, now, counts, idealMs, spans),
     losses: lossesOf(spans, d.alarms, oee, idealMs),
     parts: [...parts].sort((a, b) => b.ts - a.ts || b.id - a.id).slice(0, PARTS_MAX),
     recipes: [...new Set(all.map((p) => p.recipe).filter(Boolean))].sort(),

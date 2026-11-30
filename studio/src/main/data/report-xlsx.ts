@@ -43,7 +43,13 @@ export async function reportWorkbook(r: Report, project: string, user: string): 
     ['NG (pcs)', o.total - o.good],
     ['Avg cycle (s)', r.avgCycleMs === null ? '—' : Math.round(r.avgCycleMs) / 1000],
     ['Planned time (min)', Math.round(o.plannedMs / 6000) / 10],
-    ['Run time (min)', Math.round(o.runMs / 6000) / 10]
+    ['Run time (min)', Math.round(o.runMs / 6000) / 10],
+    ...(o.performance !== null && o.performance > 1
+      ? ([['Note', 'Performance over 100 %: the machine ran faster than production.ideal_cycle_ms — the ideal cycle is set too slow']] as [
+          string,
+          string
+        ][])
+      : [])
   ]
   rows.forEach(([a, b]) => s.addRow({ a, b }))
   s.getRow(1).font = { bold: true, size: 14 }

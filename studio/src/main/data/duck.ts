@@ -125,7 +125,7 @@ export async function duckReport(d: ProdData, win: Window, now: number, idealMs:
       now,
       oee,
       avgCycleMs: sums.avg === null || sums.avg === undefined ? null : num(sums.avg),
-      perHour: hoursOf(win, now, counts, idealMs),
+      perHour: hoursOf(win, now, counts, idealMs, spans),
       losses: lossesOf(spans, d.alarms, oee, idealMs),
       parts: latest.map((p) => ({
         id: num(p.id),

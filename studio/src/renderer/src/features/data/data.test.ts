@@ -11,6 +11,11 @@ describe('N09 (step 43): what the screen shows and allows', () => {
     expect(k[0]!.value).toMatch(/^\d+\.\d %$/)
     expect(k[4]!.value).toMatch(/^[\d ]+ pcs$/)
     expect(k[3]!.note).toMatch(/^\d+ NG of \d+$/)
+    expect(k[2]!.note).toBe('ideal cycle × parts / run time')
+    // found on the PC: a 0.5 s machine with ideal_cycle_ms 1800 → Performance 351 %; the card says why
+    expect(kpis(buildReport(simProduction(now), windowsOf(DEFAULT_SHIFTS, now)[0]!, now, 9000))[2]!.note).toBe(
+      'faster than the ideal cycle: check production.ideal_cycle_ms'
+    )
     expect(dataKeys(r)).toEqual(['AI_Sealer_Temp', 'AO_Dispense_Pressure', 'RP_SealTime'])
     const w: WidgetSpec = { id: 'w', title: 'T', source: 'parts', fn: 'count', group: 'recipe', chart: 'bar' }
     expect(editWidget(w, { source: 'states' })).toMatchObject({ group: 'state' }) // a new source: its first group

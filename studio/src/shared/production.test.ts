@@ -128,6 +128,9 @@ describe('N09 Data (step 43): the rules of the report', () => {
     expect([a.oee.total, a.recipes]).toEqual([1, ['A-12 v2', 'B-04 v1']]) // the list stays: the filter can be changed back
     const many: ProdData = { ...d, parts: Array.from({ length: 700 }, (_, i) => part(i + 1, T(14) + i * 1000)) }
     expect(buildReport(many, win, T(16, 30), 1800).parts).toHaveLength(PARTS_MAX)
+    // found on the PC: spm_rt started at 15:30 — the hours before have no target, the machine was off
+    const late: ProdData = { ...d, states: [{ ts: T(15, 30), state: 'STOPPED', by: '' }] }
+    expect(buildReport(late, win, T(16, 30), 1800).perHour.map((h) => h.target)).toEqual([0, 1000, 1000])
   })
 
   it('U-43.8 the dashboard builder’s rules: what a widget needs (in words); only known names in the SQL; the TypeScript fold', () => {
