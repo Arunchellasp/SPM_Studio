@@ -3,9 +3,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { DEFAULT_SHIFTS, buildReport, evalWidget, simProduction, windowsOf, type WidgetSpec } from '../../shared/production'
+import {
+  DEFAULT_SHIFTS,
+  EXPORT_PARTS_MAX,
+  PARTS_MAX,
+  buildReport,
+  evalWidget,
+  simProduction,
+  windowsOf,
+  type WidgetSpec
+} from '../../shared/production'
 import { duckReport, duckWidget, duckWidgets } from './duck'
 import { readProduction } from './production-file'
+import { reportWorkbook } from './report-xlsx'
+import ExcelJS from 'exceljs'
 
 const NOW = new Date(2026, 10, 30, 17, 23, 41).getTime()
 const D = simProduction(NOW)
@@ -26,6 +37,13 @@ describe('N09 Data (step 43): DuckDB says what the rules say', () => {
         expect(duck.recipes).toEqual(ref.recipes)
       }
     const shift = await duckReport(D, W[0]!, NOW, 1800)
+    // found on the PC: the Excel file kept only the screen's newest 500 parts — it keeps every part of the window
+    expect(shift.parts).toHaveLength(PARTS_MAX)
+    const all = await duckReport(D, W[0]!, NOW, 1800, '', EXPORT_PARTS_MAX)
+    expect(all.parts).toHaveLength(shift.oee.total)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load((await reportWorkbook(all, 'demo', 'A. Engineer')) as never)
+    expect(wb.getWorksheet('Parts')!.actualRowCount).toBe(shift.oee.total + 1)
     console.log(
       `shift ${W[0]!.label}: ${shift.oee.total} parts, OEE ${(shift.oee.oee! * 100).toFixed(1)} % (A ${(shift.oee.availability! * 100).toFixed(1)} · P ${(shift.oee.performance! * 100).toFixed(1)} · Q ${(shift.oee.quality! * 100).toFixed(1)}), losses ${shift.losses.map((l) => `${l.reason} ${l.minutes}`).join(' / ')}`
     )

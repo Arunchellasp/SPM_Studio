@@ -81,7 +81,14 @@ const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : typeof 
 /** the local-time offset of the window (ms to add to UTC), for hour / day / shift buckets */
 const offOf = (win: Window): number => -new Date(win.from).getTimezoneOffset() * 60000
 
-export async function duckReport(d: ProdData, win: Window, now: number, idealMs: number | null, recipe = ''): Promise<Report> {
+export async function duckReport(
+  d: ProdData,
+  win: Window,
+  now: number,
+  idealMs: number | null,
+  recipe = '',
+  partsMax = PARTS_MAX
+): Promise<Report> {
   const con = await load(d, win, now)
   try {
     const end = Math.min(win.to, now)
@@ -106,7 +113,7 @@ export async function duckReport(d: ProdData, win: Window, now: number, idealMs:
     )
     const latest = await rows(
       con,
-      `SELECT * FROM parts WHERE ts >= $from AND ts < $to${f} ORDER BY ts DESC, id DESC LIMIT ${PARTS_MAX}`,
+      `SELECT * FROM parts WHERE ts >= $from AND ts < $to${f} ORDER BY ts DESC, id DESC LIMIT ${Math.trunc(partsMax)}`,
       params
     )
     const recipes = await rows(

@@ -21,7 +21,17 @@ import {
   type DataReportResult,
   type DataWidgetsResult
 } from '@shared/ipc'
-import { prodConfigOf, widgetProblem, windowsOf, type Dashboard, type ProdConfig, type WidgetSpec, type Window } from '@shared/production'
+import {
+  EXPORT_PARTS_MAX,
+  PARTS_MAX,
+  prodConfigOf,
+  widgetProblem,
+  windowsOf,
+  type Dashboard,
+  type ProdConfig,
+  type WidgetSpec,
+  type Window
+} from '@shared/production'
 import { DataService } from './data/data-service'
 import { reportWorkbook } from './data/report-xlsx'
 import dataWorkerPath from './data/data-worker?modulePath'
@@ -278,7 +288,15 @@ function registerIpc(): void {
       cfg = prodConfigOf({})
     }
     const file = isAbsolute(cfg.db) ? cfg.db : joinPath(projectDir, cfg.db)
-    const base = { windows: windowsOf(cfg.shifts, Date.now()), idealCycleMs: cfg.idealCycleMs, shifts: cfg.shifts, db: cfg.db, record: cfg.record, file, cfg }
+    const base = {
+      windows: windowsOf(cfg.shifts, Date.now()),
+      idealCycleMs: cfg.idealCycleMs,
+      shifts: cfg.shifts,
+      db: cfg.db,
+      record: cfg.record,
+      file,
+      cfg
+    }
     if (!cfg.enabled) return { ok: false, why: 'The production log is off (config.json: production.enabled false)', ...base }
     return { ok: true, ...base }
   }
@@ -287,19 +305,37 @@ function registerIpc(): void {
   ipcMain.handle(IPC.dataInfo, async (e): Promise<DataInfo> => {
     if (!trusted(e)) return { ok: false, why: 'DENIED', windows: [], idealCycleMs: null, shifts: [], db: '', record: [] }
     const all = await dataInfoOf()
-    return { ok: all.ok, why: all.why, windows: all.windows, idealCycleMs: all.idealCycleMs, shifts: all.shifts, db: all.db, record: all.record }
+    return {
+      ok: all.ok,
+      why: all.why,
+      windows: all.windows,
+      idealCycleMs: all.idealCycleMs,
+      shifts: all.shifts,
+      db: all.db,
+      record: all.record
+    }
   })
-  const reportOf = async (payload: unknown): Promise<DataReportResult> => {
+  const reportOf = async (payload: unknown, partsMax = PARTS_MAX): Promise<DataReportResult> => {
     const p = WindowQ.safeParse(payload)
     if (!p.success) return { ok: false, why: 'BAD_REQUEST' }
     const info = await dataInfoOf()
     if (!info.ok || !info.file) return { ok: false, why: info.why ?? 'no production log' }
     const win = winOf(info, p.data.window)
     if (!win) return { ok: false, why: `no window "${p.data.window}"` }
-    const r = await data.ask({ kind: 'report', file: info.file, win, now: Date.now(), idealMs: info.idealCycleMs, recipe: p.data.recipe ?? '' })
+    const r = await data.ask({
+      kind: 'report',
+      file: info.file,
+      win,
+      now: Date.now(),
+      idealMs: info.idealCycleMs,
+      recipe: p.data.recipe ?? '',
+      partsMax
+    })
     return r.ok && 'report' in r ? { ok: true, report: r.report } : { ok: false, why: r.ok ? 'unexpected answer' : r.why }
   }
-  ipcMain.handle(IPC.dataReport, async (e, payload: unknown): Promise<DataReportResult> => (trusted(e) ? reportOf(payload) : { ok: false, why: 'DENIED' }))
+  ipcMain.handle(IPC.dataReport, async (e, payload: unknown): Promise<DataReportResult> =>
+    trusted(e) ? reportOf(payload) : { ok: false, why: 'DENIED' }
+  )
   ipcMain.handle(IPC.dataWidgets, async (e, payload: unknown): Promise<DataWidgetsResult> => {
     if (!trusted(e)) return { ok: false, why: 'DENIED' }
     const p = z.object({ window: z.string().max(16), widgets: z.array(WidgetZ).max(24) }).safeParse(payload)
@@ -341,11 +377,14 @@ function registerIpc(): void {
     if (!trusted(e) || !win) return { ok: false, errors: ['DENIED'] }
     const p = WindowQ.extend({ user: z.string().max(48) }).safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST'] }
-    const r = await reportOf(p.data)
+    const r = await reportOf(p.data, EXPORT_PARTS_MAX) // the file keeps every part; the screen the newest PARTS_MAX
     if (!r.ok) return { ok: false, errors: [r.why] }
     const stamp = new Date(r.report.window.from)
     const day = `${stamp.getFullYear()}-${String(stamp.getMonth() + 1).padStart(2, '0')}-${String(stamp.getDate()).padStart(2, '0')}`
-    const what = r.report.window.key === 'shift' || r.report.window.key === 'prev' ? r.report.window.label.split(' · ')[0]!.replace(' ', '-') : r.report.window.label.replace(/\s+/g, '-')
+    const what =
+      r.report.window.key === 'shift' || r.report.window.key === 'prev'
+        ? r.report.window.label.split(' · ')[0]!.replace(' ', '-')
+        : r.report.window.label.replace(/\s+/g, '-')
     const pick = await dialog.showSaveDialog(win, {
       title: 'Export report',
       defaultPath: joinPath(projectDir ?? app.getPath('documents'), `report-${day}-${what}.xlsx`),

@@ -271,6 +271,8 @@ export interface Report {
   spans: Span[]
 }
 export const PARTS_MAX = 500
+/** the Excel report keeps every part of the window (a shift at 0.5 s is 57 600 parts; a sheet holds 1 048 576 rows) */
+export const EXPORT_PARTS_MAX = 200_000
 
 export function hourLabel(ms: number): string {
   return `${String(new Date(ms).getHours()).padStart(2, '0')}:00`

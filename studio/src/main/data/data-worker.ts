@@ -12,7 +12,8 @@ parentPort?.on('message', async (q: WorkerReq) => {
   try {
     const read = readProduction(q.file, q.win.from, q.win.to)
     if (!read.ok) return reply({ id: q.id, ok: false, why: read.why })
-    if (q.kind === 'report') return reply({ id: q.id, ok: true, report: await duckReport(read.data, q.win, q.now, q.idealMs, q.recipe) })
+    if (q.kind === 'report')
+      return reply({ id: q.id, ok: true, report: await duckReport(read.data, q.win, q.now, q.idealMs, q.recipe, q.partsMax) })
     return reply({ id: q.id, ok: true, rows: await duckWidgets(q.widgets, read.data, q.win, q.now, q.shifts) })
   } catch (err) {
     reply({ id: q.id, ok: false, why: (err as Error).message })

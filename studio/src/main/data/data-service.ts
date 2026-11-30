@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads'
 import type { Report, ShiftDef, WidgetRow, WidgetSpec, Window } from '../../shared/production'
 
 export type WorkerReq =
-  | { id: number; kind: 'report'; file: string; win: Window; now: number; idealMs: number | null; recipe: string }
+  | { id: number; kind: 'report'; file: string; win: Window; now: number; idealMs: number | null; recipe: string; partsMax?: number }
   | { id: number; kind: 'widgets'; file: string; win: Window; now: number; widgets: WidgetSpec[]; shifts: ShiftDef[] }
 export type WorkerRes =
   { id: number; ok: true; report: Report } | { id: number; ok: true; rows: WidgetRow[][] } | { id: number; ok: false; why: string }
