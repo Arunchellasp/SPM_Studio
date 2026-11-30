@@ -243,15 +243,15 @@ static void test_U38_6_force_over_the_websocket_evt_force_audit_line_list_on_con
 {
     Err e = {""};
     TagDB db;
-    EvRing r;
-    CmdQueue q;
-    Machine m;
+    static EvRing r; /* static: the ring is over 1 MB — more than a Windows thread's stack (as in U-36.8) */
+    static CmdQueue q;
+    static Machine m;
     memset(&r, 0, sizeof r);
     memset(&q, 0, sizeof q);
     TEST_ASSERT_EQUAL_INT(0, tagdb_load(demo("tags.json"), &A, &db, &e));
     RtConfig cfg;
     TEST_ASSERT_EQUAL_INT(0, cfg_load(demo("config.json"), &cfg, &e));
-    Card card;
+    static Card card;
     TEST_ASSERT_EQUAL_INT(0, card_open(&card, &cfg, &e));
     IoMap io;
     TEST_ASSERT_EQUAL_INT(0, io_map_bind(&db, &card, &A, &io, &e));
