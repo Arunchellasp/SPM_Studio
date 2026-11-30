@@ -16,6 +16,11 @@ const jogMode = (page: Page, name: string): Locator => page.getByRole('radiogrou
 const pos = (page: Page, axis: string): Locator => page.getByTestId(`pos-${axis}`)
 const state = (page: Page, axis: string): Locator => page.getByTestId(`state-${axis}`)
 
+/** the studio's preload API, as seen from the test (the e2e project does not include the renderer's types) */
+type Cmd = (op: string, args: Record<string, unknown>) => Promise<{ ok: boolean; err?: string; msg?: string }>
+const command = (page: Page, op: string, args: Record<string, unknown>): Promise<{ ok: boolean; err?: string; msg?: string }> =>
+  page.evaluate(([o, a]) => (window as unknown as { spm: { runtime: { command: Cmd } } }).spm.runtime.command(o as string, a as Record<string, unknown>), [op, args] as const)
+
 let dir = ''
 let rt: Runtime
 let app: ElectronApplication
@@ -44,9 +49,9 @@ test('UI-39.5 spm_rt\'s axes; jog only in Manual (spm_rt says so too); hold-to-r
   await expect(state(page, 'AX_S1_X')).toHaveText('Standstill')
   await expect(state(page, 'AX_S1_Z')).toHaveText('Standstill')
   await expect(page.getByTestId('jog-plus')).toHaveAttribute('title', 'Jog only in Manual mode (now Auto)')
-  const r = await page.evaluate(() => window.spm.runtime.command('jog', { tag: 0, dir: 1, speed: 10, step: 0 }))
+  const r = await command(page, 'jog', { tag: 0, dir: 1, speed: 10, step: 0 })
   expect(r).toMatchObject({ ok: false, err: 'NOT_AXIS' }) // tag 0 is not an axis — spm_rt's own check
-  const x = await page.evaluate(() => window.spm.runtime.command('home', { tag: 2 }))
+  const x = await command(page, 'home', { tag: 2 })
   expect(x).toEqual({ ok: false, err: 'MODE', msg: 'homing only in Manual mode (now Auto)' })
   await seg(page, 'Manual').click()
   await expect(page.getByTestId('jog-plus')).toBeEnabled()
