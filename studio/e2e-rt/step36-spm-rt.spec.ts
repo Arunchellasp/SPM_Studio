@@ -92,7 +92,7 @@ test('UI-36.1 Online at spm_rt: the runtime’s version and cycle in the link ch
   await expect(link(page)).toHaveText('Online · 1.00 ms', { timeout: 10_000 })
   await expect(link(page)).toHaveAttribute(
     'title',
-    new RegExp(`^Runtime online at ws://127\\.0\\.0\\.1:${PORT}\\nversion 0\\.5\\.0\\ncycle 1\\.00 ms · max \\d+\\.\\d\\d ms$`)
+    new RegExp(`^Runtime online at ws://127\\.0\\.0\\.1:${PORT}\\nversion 0\\.6\\.0\\ncycle 1\\.00 ms · max \\d+\\.\\d\\d ms$`)
   )
   await expect(pill(page)).toHaveText('STOPPED')
   expect(rtLog).toContain('link: studio connected')

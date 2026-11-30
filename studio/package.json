@@ -34,6 +34,7 @@
     "elkjs": "^0.12.1",
     "exceljs": "^4.4.0",
     "jsep": "^1.6.0",
+    "jsondiffpatch": "^0.7.7",
     "lucide-react": "^1.77.0",
     "papaparse": "^5.7.1",
     "react": "^19.3.1",

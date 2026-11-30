@@ -205,6 +205,22 @@ static int load_tag(const cJSON *j, Tag *t, uint16_t id, Arena *a, const char *f
         else if (ho && str_eq(ho->valuestring, "index")) t->axis->home = AH_INDEX;
         else if (ho && !str_eq(ho->valuestring, "none")) return err_set(e, 2, "%s: axis \"%s\": \"home\" is neg_limit, pos_limit, index or none", file, nm);
     }
+    const cJSON *mn = cJSON_GetObjectItemCaseSensitive(j, "min"), *mx = cJSON_GetObjectItemCaseSensitive(j, "max"); /* step 40 */
+    if (cJSON_IsNumber(mn)) {
+        t->lo = mn->valuedouble;
+        t->lim |= LIM_LO;
+    }
+    if (cJSON_IsNumber(mx)) {
+        t->hi = mx->valuedouble;
+        t->lim |= LIM_HI;
+    }
+    if (k == K_RECIPE) { /* step 40: a recipe parameter starts at its default (a loaded recipe replaces it) */
+        const cJSON *df = cJSON_GetObjectItemCaseSensitive(j, "default");
+        if (d == D_BOOL && cJSON_IsBool(df)) t->v.b = (uint8_t)cJSON_IsTrue(df);
+        else if (d == D_REAL && cJSON_IsNumber(df)) t->v.f = (float)df->valuedouble;
+        else if ((d == D_INT || d == D_DINT) && cJSON_IsNumber(df)) t->v.i = (int32_t)df->valuedouble;
+        t->prev = t->v;
+    }
     if (k == K_POINT) { /* step 37: the position of each axis; the axis names are resolved in pass 2 */
         const cJSON *ax = cJSON_GetObjectItemCaseSensitive(j, "axes"), *vals = cJSON_GetObjectItemCaseSensitive(j, "values");
         int n = cJSON_GetArraySize(ax);

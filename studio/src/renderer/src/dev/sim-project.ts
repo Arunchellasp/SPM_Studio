@@ -15,6 +15,10 @@ import { makeBigProject } from '@shared/big-project'
 import { checkTags, issueText } from '@shared/tags-rules'
 import { compile, describe as compileLine } from '@shared/compile'
 import type { CommandResult } from '@shared/ipc'
+import { formatRecipeFile, valueRefusal, type RecipeFile } from '@shared/recipes'
+
+// step 40: the demo's recipes/*.json, kept here after a save (the browser has no disk)
+const demoRecipes = Object.values(import.meta.glob('../../../../../projects/demo/recipes/*.json', { eager: true, import: 'default' })) as RecipeFile[]
 
 /** step 34: the simulator's runtime takes the download (cmd download, like over the WebSocket) */
 export type SimDownload = (op: string, args: Record<string, unknown>) => Promise<CommandResult>
@@ -26,6 +30,7 @@ export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project'
   let disk = formatTagFile(big ? makeBigProject() : (demoTags as TagFile))
   // step 27: no program.json in the demo folder; a save keeps it here, a later Open reads it back
   let programDisk: string | null = null
+  const recipeDisk = new Map<string, string>(big ? [] : demoRecipes.map((r) => [r.id, formatRecipeFile(r)]))
   return {
     project: {
       open: async () => ({
@@ -34,9 +39,24 @@ export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project'
           name,
           dir: `(browser) projects/${name}`,
           tags: JSON.parse(disk) as TagFile,
-          program: programDisk ? (JSON.parse(programDisk) as ProgramFile) : null
+          program: programDisk ? (JSON.parse(programDisk) as ProgramFile) : null,
+          recipes: [...recipeDisk.keys()].sort().map((id) => JSON.parse(recipeDisk.get(id)!) as RecipeFile),
+          recipeErrors: []
         }
       }),
+      // step 40: like main — the values against tags.json, then 'write' recipes/<id>.json
+      saveRecipe: async (recipe) => {
+        if (recipe.schema !== 'spm.recipe/1') return { ok: false, errors: ['schema: must be "spm.recipe/1"'] }
+        const tags = (JSON.parse(disk) as TagFile).tags
+        for (const v of recipe.versions) {
+          const bad = valueRefusal(tags, v.values)
+          if (bad) return { ok: false, errors: [`v${v.version}: ${bad.msg}`] }
+        }
+        const text = formatRecipeFile(recipe)
+        const changed = text !== recipeDisk.get(recipe.id)
+        recipeDisk.set(recipe.id, text)
+        return { ok: true, changed, file: `(browser) projects/${name}/recipes/${recipe.id}.json` }
+      },
       save: async (tags) => {
         if (tags.schema !== 'spm.tags/1') return { ok: false, errors: ['schema: must be "spm.tags/1"'] }
         const issues = checkTags(tags.tags) // same last gate as main (step 20)

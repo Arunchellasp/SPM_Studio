@@ -88,7 +88,25 @@ void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text,
 /* comm → RT: commands (many producers on the comm side under a lock, one consumer: the RT cycle, lock-free) */
 typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_FORCE, OP_UNFORCE, OP_UNFORCE_ALL,
                OP_JOG, OP_HALT, OP_HOME, OP_POWER, OP_AXIS_RESET, OP_MOVE, OP_MOVE_POINT, OP_TEACH, /* step 39 · N05 Motion */
+               OP_RECIPE_LOAD, /* step 40 · N06 Recipes */
                OP_COUNT } CmdOp;
+/* step 40 · N06: a recipe to load — checked against tags.json on the comm side (names, kind, type, min / max),
+ * applied in one RT cycle (only when the program is not running), handed back with the values it replaced */
+#define RECIPE_PARAMS 64
+typedef struct RecipeParam {
+    uint16_t tag;
+    Value v, was;
+} RecipeParam;
+typedef struct RecipeSet {
+    char id[16]; /* "A-12" */
+    int32_t version;
+    char by[48];
+    uint16_t n;
+    RecipeParam p[RECIPE_PARAMS];
+} RecipeSet;
+/* the values object {"RP_SealTime": 1200, …} → rs (id / version / by are the caller's): 0, or err / msg say why */
+int recipe_parse(const void *values_json, const TagDB *db, RecipeSet *rs, char err[12], char msg[200]);
+
 typedef struct Cmd {
     uint32_t client; /* who asked (the answer goes back to it) */
     int32_t id;
@@ -100,6 +118,7 @@ typedef struct Cmd {
     double arg;     /* step 39 · jog: the step (0 = continuous, hold-to-run) · move: the target */
     int8_t dir;     /* jog: -1 or +1 */
     Prog *prog; /* download: checked and built on the comm side; the RT cycle only swaps the pointer */
+    RecipeSet *rs; /* step 40 · recipe_load: built on the comm side; the RT cycle writes the values and hands it back */
 } Cmd;
 #define CMDQ_N 256
 typedef struct CmdQueue {
@@ -111,7 +130,7 @@ int cmdq_pop(CmdQueue *q, Cmd *c);        /* RT side; 0 = got one */
 
 /* RT → comm: events and answers, one producer (RT) and one consumer (the pump). Events are never dropped
  * on purpose: 4096 entries; if it is ever full the event is counted in 'lost' (design 'Comm thread'). */
-typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE, EV_TEACH } EvType;
+typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE, EV_TEACH, EV_RECIPE } EvType;
 /* step 38: what an EV_FORCE says happened to an I/O tag — each one is an audit line */
 typedef enum ForceAct { FA_FORCE, FA_UNFORCE, FA_SIMULATE } ForceAct;
 typedef struct Ev {
@@ -125,7 +144,7 @@ typedef struct Ev {
     uint8_t act, priority;
     char code[16], by[48];
     const char *text;
-    void *free_me; /* EV_FREE / EV_RES: memory the comm side gives back (an old or refused program) */
+    void *free_me; /* EV_FREE / EV_RES / EV_RECIPE: memory the comm side gives back (an old or refused program, a RecipeSet) */
     uint8_t flow;  /* EV_STEP */
     uint16_t pc;
     int32_t tag;      /* EV_FORCE: tag id; act = ForceAct, by = user, msg = why ("leaving Maintenance", "abort") */
@@ -234,6 +253,7 @@ typedef struct Msg {
     char op[24];
     char err[12], why[200]; /* MSG_BAD_CMD: the answer, decided on the comm side */
     cJSON *rt;              /* download: the program (owned by the Msg) */
+    cJSON *values;          /* step 40 · recipe_load: {tag name: value} (owned by the Msg) */
 } Msg;
 MsgKind msg_decode(const char *text, size_t n, Msg *m);
 void msg_free(Msg *m);
@@ -276,6 +296,16 @@ typedef struct PointBook {
     uint16_t n;
     const char *path; /* points.json next to config.json */
 } PointBook;
+/* step 40 · N06: the recipe the machine runs with (evt recipe on connect and after each load), recipe_active.json */
+typedef struct RecipeActive {
+    uint8_t set; /* a recipe was loaded (else the tags.json defaults) */
+    char id[16], by[48], at[24];
+    int32_t version;
+    const char *path; /* recipe_active.json next to config.json */
+} RecipeActive;
+char *msg_recipe(uint64_t ts, const RecipeActive *ra);
+int recipe_active_load(const char *path, TagDB *db, RecipeActive *ra, Err *e); /* start-up: 0 (or no file yet), else 2 */
+int recipe_active_save(const RecipeActive *ra, const RecipeSet *rs, const TagDB *db, Err *e);
 char *msg_axes(uint64_t ts, const TagDB *db, const AxisView *a, uint8_t n);
 char *msg_points(uint64_t ts, const TagDB *db, const PointBook *pb);
 char *msg_teach(uint64_t ts, const TagDB *db, const PointBook *pb, uint16_t tag);
@@ -301,6 +331,7 @@ typedef struct CommConf {
     uint8_t sim;            /* the card is simulated: inputs can be simulated */
     const char *audit_path; /* logs/audit.log: every force, unforce and simulate, one JSON line each */
     PointBook *points;      /* step 39: taught points (the comm side owns it after start) */
+    RecipeActive *recipe;   /* step 40: the loaded recipe (the comm side owns it after start) */
 } CommConf;
 Comm *comm_start(const CommConf *c, Err *e); /* listens on 127.0.0.1:port */
 void comm_pump(Comm *c);                     /* main thread, every few ms: events out, state frames at 20 Hz */

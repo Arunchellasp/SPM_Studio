@@ -189,6 +189,28 @@ describe('RuntimeBridge', () => {
     ])
   })
 
+  it('U-40.16 the bridge also keeps the active recipe for a window that loads later (step 40)', async () => {
+    server = null
+    const url = await new Promise<string>((resolve) => {
+      server = new WebSocketServer({ host: '127.0.0.1', port: 0 }, () =>
+        resolve(`ws://127.0.0.1:${(server!.address() as AddressInfo).port}`)
+      )
+      server.on('connection', (ws: WebSocket) => {
+        ws.send(JSON.stringify({ t: 'evt', ev: 'recipe', ts: 1, active: null }))
+        ws.send(JSON.stringify({ t: 'evt', ev: 'recipe', ts: 2, active: { recipe: 'B-04', version: 1, by: 'A', at: 'x' } }))
+        ws.on('message', (raw) => JSON.parse(raw.toString()).t === 'ping' && ws.send(JSON.stringify({ t: 'pong' })))
+      })
+    })
+    bridge = new RuntimeBridge(url)
+    const second = waitFor<void>((res) => {
+      let n = 0
+      bridge!.on('event', () => ++n === 2 && res())
+    })
+    bridge.start()
+    await second
+    expect(bridge.getReplay()).toEqual([{ t: 'evt', ev: 'recipe', ts: 2, active: { recipe: 'B-04', version: 1, by: 'A', at: 'x' } }])
+  })
+
   it('U-34.6 a new connection starts clean: values and pc of the previous runtime are not kept (found on the PC)', async () => {
     const serve = (port: number, first: object): Promise<string> =>
       new Promise((resolve) => {

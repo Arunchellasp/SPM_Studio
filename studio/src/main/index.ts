@@ -19,7 +19,8 @@ import {
 } from '@shared/ipc'
 import { RuntimeBridge } from './runtime/bridge'
 import { sendTo } from './window-send'
-import { openProject, saveRt, saveTags, saveProgram } from './project/store'
+import { openProject, saveRt, saveTags, saveProgram, saveRecipe } from './project/store'
+import type { RecipeFile } from '@shared/recipes'
 import { compile, describe as compileLine } from '@shared/compile'
 import { buildMenu } from './project/menu'
 import { exportTags, formatOf, importTags } from './project/exchange'
@@ -110,6 +111,7 @@ function trusted(e: Electron.IpcMainInvokeEvent): boolean {
 // a light shape check before the real one (Ajv + tags.schema.json in project/store.ts)
 const SaveArgs = z.object({ schema: z.string(), tags: z.array(z.object({ name: z.string(), kind: z.string() }).loose()) })
 const BuildArgs = z.object({ download: z.boolean() })
+const RecipeArgs = z.object({ schema: z.literal('spm.recipe/1'), id: z.string(), title: z.string(), versions: z.array(z.unknown()) }).loose()
 const ProgramArgs = z.object({
   schema: z.literal('spm.program/1'),
   flows: z.array(z.object({ name: z.string(), nodes: z.array(z.unknown()), edges: z.array(z.unknown()) }).loose())
@@ -169,6 +171,15 @@ function registerIpc(): void {
     const p = ProgramArgs.safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
     return saveProgram(projectDir, p.data as unknown as ProgramFile)
+  })
+
+  // step 40: recipes/<id>.json — light shape check here, schema + values against tags.json in saveRecipe
+  ipcMain.handle(IPC.projectSaveRecipe, async (e, payload: unknown): Promise<ProjectSaveResult> => {
+    if (!trusted(e)) return { ok: false, errors: ['DENIED'] }
+    if (!projectDir) return { ok: false, errors: ['no project is open'] }
+    const p = RecipeArgs.safeParse(payload)
+    if (!p.success) return { ok: false, errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
+    return saveRecipe(projectDir, p.data as unknown as RecipeFile)
   })
 
   // step 34: Build / Download (Software implementation › 4e, 6). Always from the files on disk — what is

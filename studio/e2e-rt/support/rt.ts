@@ -2,7 +2,7 @@
  * Helpers for the tests of the real pair (studio + spm_rt): a project in a temp folder, spm_rt on it, the built app.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
@@ -23,6 +23,7 @@ export const RT_BIN =
 export function demoProject(port: number): string {
   const dir = mkdtempSync(join(tmpdir(), 'spm-rt-flow-'))
   for (const f of ['tags.json', 'program.json']) copyFileSync(join(REPO, 'projects/demo', f), join(dir, f))
+  cpSync(join(REPO, 'projects/demo/recipes'), join(dir, 'recipes'), { recursive: true }) // step 40
   writeFileSync(
     join(dir, 'config.json'),
     JSON.stringify({

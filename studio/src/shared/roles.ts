@@ -17,6 +17,9 @@ export type Action =
   | 'simulate'
   | 'jog'
   | 'teach'
+  | 'recipe:edit'
+  | 'recipe:approve'
+  | 'recipe:load'
   | 'mode:Auto'
   | 'mode:Manual'
   | 'mode:Maintenance'
@@ -32,6 +35,9 @@ const MAY: Record<Action, readonly Role[]> = {
   simulate: ['Technician', 'Engineer'], // step 38: a simulated sensor on the simulated card
   jog: ['Technician', 'Engineer'], // step 39 · N05: jog, home, move, enable — and only in Manual (the runtime checks that)
   teach: ['Technician', 'Engineer'], // step 39: changes where the machine goes — audited with who and when
+  'recipe:edit': ['Technician', 'Engineer'], // step 40 · N06: drafts and asking for approval
+  'recipe:approve': ['Engineer'], // step 40: approve / reject — and never one's own change (four eyes, shared/recipes.ts)
+  'recipe:load': ['Operator', 'Technician', 'Engineer'], // step 40: a released recipe is an operator's choice (changeover)
   'mode:Auto': ['Technician', 'Engineer'],
   'mode:Manual': ['Technician', 'Engineer'],
   'mode:Maintenance': ['Engineer']

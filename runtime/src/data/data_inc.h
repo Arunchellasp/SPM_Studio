@@ -83,7 +83,11 @@ typedef struct Tag {
     AxisDef *axis;      /* AXIS tags */
     PointDef *point;    /* POINT tags */
     AlarmTagDef *alarm; /* ALARM tags */
+    double lo, hi;  /* step 40: tags.json "min" / "max" (a recipe value is checked against them) */
+    uint8_t lim;    /* LIM_LO | LIM_HI: which of the two the tag has */
 } Tag;
+#define LIM_LO 1u
+#define LIM_HI 2u
 typedef struct TagDB {
     Tag *t;
     uint16_t n;

@@ -40,7 +40,7 @@ test('UI-3.4 cards in a row are 16 px apart', async ({ page }) => {
 })
 
 test('UI-3.5 empty screens are full-height cards', async ({ page }) => {
-  await page.locator('.rail-item', { hasText: 'Recipes' }).click() // N01 has content since step 12, N03 since step 16, N04 since step 38, N05 since step 39
+  await page.locator('.rail-item', { hasText: 'Trace' }).click() // N01 has content since step 12, N03 since step 16, N04 since step 38, N05 since step 39, N06 since step 40
   const card = page.locator('.content > .card')
   await expect(card).toHaveClass(/card-fill/)
   const [content, c] = [await page.locator('.content').boundingBox(), await card.boundingBox()]

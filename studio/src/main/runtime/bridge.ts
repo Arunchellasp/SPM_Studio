@@ -8,6 +8,7 @@
  * - keeps the last machine state and the alarm list, so a window that loads later gets them (getReplay) — step 33
  *   step 38: also the card (evt hw) and the forces (evt forces / force) — N04 of a window loaded after connecting
  *   step 39: also the axes (evt axes) and the points (evt points / teach) — N05
+ *   step 40: also the active recipe (evt recipe) — N06
  * - every new connection starts clean (values, pc, replay) — it may be a different runtime — step 34
  */
 import { EventEmitter } from 'node:events'
@@ -47,6 +48,7 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
   private forces: Map<number, Record<string, unknown>> | null = null
   private lastAxes?: RuntimeEvent
   private points: Map<number, Record<string, unknown>> | null = null
+  private lastRecipe?: RuntimeEvent
 
   constructor(private readonly url: string) {
     super()
@@ -113,6 +115,7 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
       this.forces = null
       this.lastAxes = undefined
       this.points = null
+      this.lastRecipe = undefined
       this.dirty = true
       this.setStatus({ link: 'online', lastError: undefined })
       ws.send(JSON.stringify({ t: 'ping' }))
@@ -178,6 +181,7 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
     if (this.forces) out.push({ ev: 'forces', ts: this.alarmTs, list: [...this.forces.values()] })
     if (this.lastAxes) out.push(this.lastAxes)
     if (this.points) out.push({ ev: 'points', ts: this.alarmTs, list: [...this.points.values()] })
+    if (this.lastRecipe) out.push(this.lastRecipe)
     return out
   }
 
@@ -186,6 +190,7 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
     if (e.ev === 'machine') this.lastMachine = e
     if (e.ev === 'hw') this.lastHw = e // step 38
     if (e.ev === 'axes') this.lastAxes = e // step 39
+    if (e.ev === 'recipe') this.lastRecipe = e // step 40
     if (e.ev === 'points' && Array.isArray(e.list))
       this.points = new Map((e.list as Record<string, unknown>[]).map((p) => [Number(p.tag), p]))
     if (e.ev === 'teach' && e.point && typeof e.point === 'object') {

@@ -18,6 +18,8 @@
  *   step 39: N05 Motion (src/shared/motion-sim.ts, the rules and words of spm_rt) — cmd jog / halt / home / power /
  *   axis_reset / move / move_point / teach; evt axes + points on connect, evt axes when an axis changes, evt teach /
  *   audit. Taught points live only as long as the mock runs (spm_rt writes points.json).
+ *   step 40: N06 Recipes (src/shared/recipe-sim.ts) — cmd recipe_load; the RECIPE tags in the state frames; evt recipe
+ *   on connect and after a load, evt audit. The loaded recipe lives as long as the mock runs (spm_rt: recipe_active.json).
  *
  *   npm run mock-runtime          (on the PC: start-mock-runtime.cmd)
  */
@@ -36,6 +38,7 @@ const { FlowRunner } = await jiti.import(resolve(here, '../src/shared/flow-sim.t
 const { verifyRt } = await jiti.import(resolve(here, '../src/shared/compile.ts'))
 const { IoBook, isInputKind } = await jiti.import(resolve(here, '../src/shared/io-sim.ts'))
 const { MotionBook } = await jiti.import(resolve(here, '../src/shared/motion-sim.ts'))
+const { RecipeRuntime } = await jiti.import(resolve(here, '../src/shared/recipe-sim.ts'))
 
 const PORT = Number(process.env.SPM_RUNTIME_PORT ?? 7600)
 const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT })
@@ -75,9 +78,17 @@ const motion = new MotionBook(
     broadcast({ t: 'evt', ...e })
   }
 )
+const recipes = new RecipeRuntime(
+  () => ioTags,
+  (e) => {
+    if (e.ev === 'audit') console.log(`audit recipe_load ${e.tag} = ${JSON.stringify(e.value)} (was ${JSON.stringify(e.was)}) by ${e.user}`)
+    broadcast({ t: 'evt', ...e })
+  }
+)
 const hwEvt = () => ({ t: 'evt', ev: 'hw', ts: Date.now(), card: 'Mock runtime', sim: true })
 const vals = () =>
   io.apply({
+    ...Object.fromEntries([...recipes.values].map(([id, v]) => [String(id), v])), // step 40
     ...Object.fromEntries([...ioVals].map(([id, v]) => [String(id), v])),
     ...(runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
   })
@@ -126,6 +137,7 @@ wss.on('connection', (ws) => {
   send(ws, { t: 'evt', ...io.snapshot() })
   send(ws, { t: 'evt', ...motion.axesEvt() }) // step 39
   send(ws, { t: 'evt', ...motion.pointsEvt() })
+  send(ws, { t: 'evt', ...recipes.recipeEvt() }) // step 40
 
   ws.on('message', (raw) => {
     let m
@@ -139,6 +151,8 @@ wss.on('connection', (ws) => {
     if (m.t !== 'cmd') return
     const mr = motion.command(m.op, m, machine.status.mode, machine.status.state) // step 39 · N05
     if (mr) return reply(ws, m.id, mr)
+    const rr = recipes.command(m.op, m, machine.status.state) // step 40 · N06
+    if (rr) return reply(ws, m.id, rr)
     switch (m.op) {
       case 'start':
       case 'hold':

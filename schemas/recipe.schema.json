@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spm.recipe/1",
+  "title": "SPM recipe (projects/<p>/recipes/<id>.json)",
+  "description": "Step 40 (N06 Recipes): one file per recipe with every version. A version is draft, pending (approval requested) or released (approved by another person than its author; never changed again). values = RECIPE tags of tags.json by name, checked against their dtype and min / max. The runtime loads a released version with cmd recipe_load { recipe, version, values, user } — only when the program is not running — and writes recipe_active.json next to config.json.",
+  "type": "object",
+  "required": ["schema", "id", "title", "versions"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "spm.recipe/1" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,15}$" },
+    "title": { "type": "string", "minLength": 1 },
+    "versions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["version", "status", "values", "note", "by", "at"],
+        "additionalProperties": false,
+        "properties": {
+          "version": { "type": "integer", "minimum": 1 },
+          "status": { "enum": ["draft", "pending", "released"] },
+          "values": {
+            "type": "object",
+            "maxProperties": 64,
+            "propertyNames": { "pattern": "^RP_" },
+            "additionalProperties": { "type": ["number", "boolean"] }
+          },
+          "note": { "type": "string" },
+          "by": { "type": "string" },
+          "at": { "type": "string" },
+          "approved_by": { "type": "string" },
+          "approved_at": { "type": "string" },
+          "rejected": {
+            "type": "object",
+            "required": ["by", "at", "why"],
+            "additionalProperties": false,
+            "properties": { "by": { "type": "string" }, "at": { "type": "string" }, "why": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

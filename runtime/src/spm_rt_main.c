@@ -35,6 +35,7 @@ typedef struct Runtime {
     /* step 36: the machine (RT thread) and the link to the studio */
     Machine machine;
     PointBook points; /* step 39: who taught each point and its history (comm side after start) */
+    RecipeActive recipe; /* step 40: the loaded recipe (comm side after start) */
     CmdQueue cmdq;
     EvRing events;
     ValueTriple values;
@@ -142,6 +143,10 @@ int main(int argc, char **argv)
     uint16_t n_taught = 0;
     for (uint16_t i = 0; i < g.tags.n; i++) n_taught = (uint16_t)(n_taught + g.points.p[i].taught);
     if (n_taught) logf_("points: %u taught in %s (they replace the values of tags.json)", n_taught, points_path);
+    static char recipe_path[SPM_PATH_MAX]; /* step 40: the loaded recipe, next to config.json */
+    os_join(g.cfg.dir, "recipe_active.json", recipe_path, sizeof recipe_path);
+    if (recipe_active_load(recipe_path, &g.tags, &g.recipe, &e)) return fail(2, &e);
+    if (g.recipe.set) logf_("recipe %s v%d from %s (loaded by %s %s)", g.recipe.id, (int)g.recipe.version, recipe_path, g.recipe.by, g.recipe.at);
     machine_init(&g.machine, &g.events, g.cfg.sim_demo_alarms);
     machine_bind(&g.machine, &g.tags, &g.card);
     Prog *prog = NULL;
@@ -161,7 +166,7 @@ int main(int argc, char **argv)
     os_dir_of(g.cfg.log_path, logdir, sizeof logdir);
     os_join(logdir, "audit.log", audit, sizeof audit);
     CommConf cc = {g.cfg.ws_port, SPM_RT_VERSION, g.cfg.cycle_us, &g.per_max_1s, &g.tags, &g.cmdq, &g.events, &g.values, logf_,
-                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit, &g.points};
+                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit, &g.points, &g.recipe};
     Comm *comm = comm_start(&cc, &e);
     if (!comm) return fail(6, &e);
     logf_("link: ws://127.0.0.1:%u (this PC only) · %s", g.cfg.ws_port,

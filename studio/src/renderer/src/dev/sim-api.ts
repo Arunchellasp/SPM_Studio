@@ -8,6 +8,8 @@
  * rules and words as spm_rt); evt hw + forces on connect, evt force / audit on every change.
  * Step 39: N05 Motion — jog / halt / home / power / axis_reset / move / move_point / teach (shared/motion-sim.ts, the
  * rules and words of spm_rt); evt axes + points on connect, evt axes when an axis changes, evt teach / audit.
+ * Step 40: N06 Recipes — recipe_load (shared/recipe-sim.ts, the rules and words of spm_rt); the RECIPE tags in the
+ * state frames; evt recipe on connect and after a load, evt audit.
  */
 import { makeSimProject } from './sim-project'
 import { PackMachine } from '@shared/packml-sim'
@@ -17,6 +19,8 @@ import type { RtFile } from '@shared/generated/rt'
 import { AlarmBook } from '@shared/alarm-sim'
 import { IoBook, isInputKind, type IoTag, type IoValue } from '@shared/io-sim'
 import { MotionBook, type MoTag } from '@shared/motion-sim'
+import { RecipeRuntime } from '@shared/recipe-sim'
+import type { RecipeTag } from '@shared/recipes'
 import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
 import type { PackCommand, PackMode } from '@shared/packml'
@@ -53,6 +57,13 @@ export function installSimApi(): void {
   const current = (id: number): IoValue | undefined => ioVals.get(id) ?? (runner?.values.get(id) as IoValue | undefined)
   const io = new IoBook(
     () => ioTags,
+    (e) => {
+      if (status.link === 'online' && runtime === 'running') emitEvent(e)
+    }
+  )
+  // step 40: the RECIPE tags at their defaults, then what a recipe_load writes
+  const recipes = new RecipeRuntime(
+    () => demoTags.tags as RecipeTag[],
     (e) => {
       if (status.link === 'online' && runtime === 'running') emitEvent(e)
     }
@@ -122,6 +133,7 @@ export function installSimApi(): void {
     emitEvent(io.snapshot())
     emitEvent(motion.axesEvt()) // step 39: N05
     emitEvent(motion.pointsEvt())
+    emitEvent(recipes.recipeEvt()) // step 40: N06
   }
   setInterval(() => {
     if (status.link === 'online' && runtime === 'running') lastPong = Date.now() // ping answered
@@ -158,6 +170,7 @@ export function installSimApi(): void {
     const state: RuntimeState = {
       seq: ++seq,
       values: io.apply({
+        ...Object.fromEntries([...recipes.values].map(([id, v]) => [String(id), v])), // step 40
         ...Object.fromEntries([...ioVals].map(([id, v]) => [String(id), v])),
         ...(runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
       }),
@@ -174,6 +187,8 @@ export function installSimApi(): void {
     if (status.link !== 'online') return { ok: false, err: 'OFFLINE', msg: 'runtime not connected' }
     const mr = motion.command(op, args, machine.status.mode, machine.status.state) // step 39 · N05
     if (mr) return mr
+    const rr = recipes.command(op, args, machine.status.state) // step 40 · N06
+    if (rr) return rr
     switch (op) {
       case 'start':
       case 'hold':
@@ -249,6 +264,7 @@ export function installSimApi(): void {
           cb(io.snapshot())
           cb(motion.axesEvt()) // step 39
           cb(motion.pointsEvt())
+          cb(recipes.recipeEvt()) // step 40
         }, 0)
         return sub(eventCbs, cb, machineEvt())
       }

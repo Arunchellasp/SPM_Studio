@@ -8,6 +8,7 @@ import type { RuntimeEvent, RuntimeState, RuntimeStatus } from '@shared/ipc'
 import { MODES, type MachineStatus, type PackMode, type PackState, ACTING, WAIT_STATES } from '@shared/packml'
 import type { AuditEntry, ForceEntry } from '@shared/io-sim'
 import type { AxisView, PointView } from '@shared/motion-sim'
+import type { ActiveRecipe } from '@shared/recipe-sim'
 
 const MAX_EVENTS = 200
 const MAX_AUDIT = 200
@@ -33,6 +34,8 @@ interface LiveStore {
   /** step 39 · N05: the axes (evt axes) and the taught points by tag id (evt points / teach) */
   axes: AxisView[]
   points: Record<number, PointView>
+  /** step 40 · N06: the recipe the runtime runs with (evt recipe); null = the tags.json defaults */
+  recipe: ActiveRecipe | null
 }
 
 export const useLive = create<LiveStore>(() => ({
@@ -45,7 +48,8 @@ export const useLive = create<LiveStore>(() => ({
   audit: [],
   changed: {},
   axes: [],
-  points: {}
+  points: {},
+  recipe: null
 }))
 
 let connected = false
@@ -116,6 +120,8 @@ export function motionFrom(e: RuntimeEvent, s: Pick<LiveStore, 'points'>): Parti
       const p = e.point as PointView | undefined
       return p && Number.isInteger(p.tag) ? { points: { ...s.points, [p.tag]: p } } : {}
     }
+    case 'recipe': // step 40
+      return { recipe: (e.active as ActiveRecipe | null | undefined) ?? null }
     default:
       return {}
   }

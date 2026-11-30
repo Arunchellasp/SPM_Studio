@@ -15,7 +15,8 @@ export const IPC = {
   projectExport: 'project:export', // renderer → main (invoke): save dialog, write .xlsx / .csv (step 22)
   projectImport: 'project:import', // renderer → main (invoke): open dialog, read .xlsx / .csv → tags (step 22)
   projectSaveProgram: 'project:save-program', // renderer → main (invoke): check + write program.json (step 27)
-  projectBuild: 'project:build' // renderer → main (invoke): compile the saved program → program.rt.json, optionally download (step 34)
+  projectBuild: 'project:build', // renderer → main (invoke): compile the saved program → program.rt.json, optionally download (step 34)
+  projectSaveRecipe: 'project:save-recipe' // renderer → main (invoke): check + write recipes/<id>.json (step 40)
 } as const
 
 export interface AppInfo {
@@ -91,6 +92,9 @@ export interface ProjectInfo {
   tags: TagFile
   /** step 27: the project's flowcharts; null / missing = no program.json yet (a new project) */
   program?: ProgramFile | null
+  /** step 40: recipes/*.json, by id; files that fail their schema are left out and named in recipeErrors */
+  recipes?: import('./recipes').RecipeFile[]
+  recipeErrors?: string[]
 }
 
 /** cancelled = the user closed the folder dialog; errors = why the folder could not be opened */
@@ -138,6 +142,8 @@ export interface StudioApi {
      * download = also send it to the runtime (only in STOPPED; the runtime checks schema and CRC)
      */
     build(download: boolean): Promise<BuildResult>
+    /** step 40: writes recipes/<id>.json of the open project (schema + the values against tags.json) */
+    saveRecipe(recipe: import('./recipes').RecipeFile): Promise<ProjectSaveResult>
   }
   /** File menu (Ctrl+O, Ctrl+S) */
   onMenu(cb: (cmd: MenuCommand) => void): () => void

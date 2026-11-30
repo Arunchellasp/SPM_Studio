@@ -1,0 +1,19 @@
+{
+  "schema": "spm.recipe/1",
+  "id": "B-04",
+  "title": "Bracket",
+  "versions": [
+    {
+      "version": 1,
+      "status": "released",
+      "values": {
+        "RP_SealTime": 900
+      },
+      "note": "Bracket: thin part, short seal",
+      "by": "B. Lead",
+      "at": "2026-11-10 08:30:00.000",
+      "approved_by": "A. Engineer",
+      "approved_at": "2026-11-10 09:00:00.000"
+    }
+  ]
+}

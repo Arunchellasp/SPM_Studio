@@ -6,15 +6,18 @@
  *     tags.json        ← this step
  *     tags.json.bak    ← the previous version, written by save (one level of undo on disk)
  *     program.json     ← step 27: the flowcharts (optional — a new project has none yet), .bak the same way
+ *     recipes/<id>.json ← step 40: one file per recipe, every version inside (optional), .bak the same way
  *     config.json … later steps
  *
  * Rules: read → check against schemas/tags.schema.json; save → schema + tags-rules first, refuse a bad file,
  * write a temp file and rename it over the old one (a crash never leaves half a tags.json).
  */
-import { copyFile, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import tagsSchema from '../../../../schemas/tags.schema.json'
 import programSchema from '../../../../schemas/program.schema.json'
+import recipeSchema from '../../../../schemas/recipe.schema.json'
+import { formatRecipeFile, valueRefusal, type RecipeFile } from '@shared/recipes'
 import type { ProgramFile, ProjectOpenResult, ProjectSaveResult, TagFile } from '@shared/ipc'
 import { formatProgramFile } from '@shared/program-file'
 import { makeTagChecker } from '@shared/tags-schema'
@@ -27,6 +30,8 @@ export const BACKUP_SUFFIX = '.bak'
 
 const checkSchema = makeTagChecker(tagsSchema)
 const checkProgram = makeTagChecker(programSchema)
+const checkRecipe = makeTagChecker(recipeSchema)
+export const RECIPES_DIR = 'recipes'
 
 /** the first lines of the checker's list are enough for a toast; the rest is counted */
 const MAX_ERRORS = 10
@@ -72,7 +77,64 @@ export async function openProject(dir: string): Promise<ProjectOpenResult> {
   }
   // rule problems do NOT block opening: the file opens, N03 shows them red so they can be fixed (step 20);
   // flow problems the same way: N02 shows badges (step 26)
-  return { ok: true, project: { name: basename(dir), dir, tags: data as TagFile, program } }
+  // step 40: recipes/*.json — optional; a bad file does not block the project, it is named in recipeErrors
+  const { recipes, errors: recipeErrors } = await readRecipes(dir)
+  return { ok: true, project: { name: basename(dir), dir, tags: data as TagFile, program, recipes, recipeErrors } }
+}
+
+/** step 40: every recipes/<id>.json that passes its schema and whose name matches its id, sorted by id */
+export async function readRecipes(dir: string): Promise<{ recipes: RecipeFile[]; errors: string[] }> {
+  const folder = join(dir, RECIPES_DIR)
+  let names: string[]
+  try {
+    names = (await readdir(folder)).filter((n) => n.endsWith('.json')).sort()
+  } catch {
+    return { recipes: [], errors: [] } // no recipes folder: a project without recipes
+  }
+  const recipes: RecipeFile[] = []
+  const errors: string[] = []
+  for (const n of names) {
+    let r: unknown
+    try {
+      r = JSON.parse(await readFile(join(folder, n), 'utf8'))
+    } catch (e) {
+      errors.push(`${RECIPES_DIR}/${n} is not valid JSON: ${(e as Error).message}`)
+      continue
+    }
+    const c = checkRecipe(r)
+    if (!c.ok) {
+      errors.push(`${RECIPES_DIR}/${n} › ${c.errors[0]}`)
+      continue
+    }
+    if ((r as RecipeFile).id + '.json' !== n) {
+      errors.push(`${RECIPES_DIR}/${n}: the id is ${(r as RecipeFile).id} — the file must be ${(r as RecipeFile).id}.json`)
+      continue
+    }
+    recipes.push(r as RecipeFile)
+  }
+  return { recipes, errors }
+}
+
+/** step 40: check (schema, every value against tags.json), then write <dir>/recipes/<id>.json */
+export async function saveRecipe(dir: string, recipe: RecipeFile): Promise<ProjectSaveResult> {
+  const check = checkRecipe(recipe)
+  if (!check.ok) return { ok: false, errors: short(check.errors) }
+  let tags: TagFile
+  try {
+    tags = JSON.parse(await readFile(join(dir, TAGS_FILE), 'utf8')) as TagFile
+  } catch (e) {
+    return { ok: false, errors: [`cannot read ${TAGS_FILE}: ${(e as Error).message}`] }
+  }
+  for (const v of recipe.versions) {
+    const bad = valueRefusal(tags.tags, v.values)
+    if (bad) return { ok: false, errors: [`v${v.version}: ${bad.msg}`] }
+  }
+  try {
+    await mkdir(join(dir, RECIPES_DIR), { recursive: true })
+  } catch (e) {
+    return { ok: false, errors: [`could not create ${RECIPES_DIR}: ${(e as Error).message}`] }
+  }
+  return writeSafely(join(dir, RECIPES_DIR, recipe.id + '.json'), (eol) => formatRecipeFile(recipe, eol))
 }
 
 /**

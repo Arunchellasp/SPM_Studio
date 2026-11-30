@@ -10,6 +10,7 @@
  * The same messages as the mock runtime (studio/tools/mock-runtime.mjs, schemas/message.schema.json).
  * The RT thread never waits for the comm side and never touches a socket.
  */
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +52,8 @@ static char *buf_done(Buf *b, int rc)
 
 /* ---------------------------------------------------------------- decode: one text frame from the studio */
 static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all",
-                                              "jog", "halt", "home", "power", "axis_reset", "move", "move_point", "teach"};
+                                              "jog", "halt", "home", "power", "axis_reset", "move", "move_point", "teach",
+                                              "recipe_load"};
 
 static void bad(Msg *m, const char *err, const char *fmt, ...)
 {
@@ -128,6 +130,28 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
         case OP_DOWNLOAD:
             m->rt = cJSON_DetachItemFromObjectCaseSensitive(root, "rt");
             break;
+        case OP_RECIPE_LOAD: { /* step 40: the shape here; names, kinds and limits against tags.json in on_data */
+            const cJSON *rid = cJSON_GetObjectItemCaseSensitive(root, "recipe"), *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+            int okid = cJSON_IsString(rid) && rid->valuestring[0] && strlen(rid->valuestring) < sizeof m->cmd.code;
+            for (const char *q = okid ? rid->valuestring : ""; okid && *q; q++)
+                if (!isalnum((unsigned char)*q) && *q != '-' && *q != '_' && *q != '.') okid = 0;
+            if (!okid) {
+                bad(m, "VALUE", "recipe must be a name of 1 … 15 letters, digits, - _ or .");
+                break;
+            }
+            if (!cJSON_IsNumber(ver) || ver->valuedouble < 1 || ver->valuedouble != (double)(int32_t)ver->valuedouble) {
+                bad(m, "VALUE", "version must be a whole number from 1");
+                break;
+            }
+            m->values = cJSON_DetachItemFromObjectCaseSensitive(root, "values");
+            if (!cJSON_IsObject(m->values) || !m->values->child) {
+                bad(m, "VALUE", "values must be an object {tag: value} with at least one value");
+                break;
+            }
+            snprintf(m->cmd.code, sizeof m->cmd.code, "%s", rid->valuestring);
+            m->cmd.value = ver->valuedouble;
+            break;
+        }
         case OP_UNFORCE: {
             const cJSON *tag = cJSON_GetObjectItemCaseSensitive(root, "tag");
             char s[64];
@@ -218,6 +242,159 @@ void msg_free(Msg *m)
 {
     cJSON_Delete(m->rt);
     m->rt = NULL;
+    cJSON_Delete(m->values);
+    m->values = NULL;
+}
+
+/* ---------------------------------------------------------------- step 40 · N06 Recipes: the values, the active recipe */
+int recipe_parse(const void *values_json, const TagDB *db, RecipeSet *rs, char err[12], char msg[200])
+{
+    const cJSON *vals = (const cJSON *)values_json;
+    rs->n = 0;
+    for (const cJSON *v = vals ? vals->child : NULL; v; v = v->next) {
+        if (rs->n >= RECIPE_PARAMS) {
+            snprintf(err, 12, "VALUE");
+            snprintf(msg, 200, "a recipe holds at most %d values", RECIPE_PARAMS);
+            return 1;
+        }
+        int id = tagdb_find(db, v->string);
+        if (id < 0) {
+            snprintf(err, 12, "UNKNOWN_TAG");
+            snprintf(msg, 200, "no tag %s in tags.json", v->string);
+            return 1;
+        }
+        const Tag *t = &db->t[id];
+        RecipeParam *p = &rs->p[rs->n];
+        memset(p, 0, sizeof *p);
+        p->tag = (uint16_t)id;
+        if (t->kind != K_RECIPE) {
+            snprintf(err, 12, "NOT_RECIPE");
+            snprintf(msg, 200, "%s is a %s — a recipe holds RECIPE tags only", t->name, kind_name(t->kind));
+            return 1;
+        }
+        if (t->dtype == D_BOOL) {
+            if (!cJSON_IsBool(v)) {
+                snprintf(err, 12, "VALUE");
+                snprintf(msg, 200, "%s is BOOL: true or false", t->name);
+                return 1;
+            }
+            p->v.b = (uint8_t)cJSON_IsTrue(v);
+        } else if (t->dtype == D_INT || t->dtype == D_DINT || t->dtype == D_REAL) {
+            if (!cJSON_IsNumber(v)) {
+                snprintf(err, 12, "VALUE");
+                snprintf(msg, 200, "%s is a number", t->name);
+                return 1;
+            }
+            double x = v->valuedouble;
+            if (t->dtype != D_REAL && x != (double)(int32_t)x) {
+                snprintf(err, 12, "VALUE");
+                snprintf(msg, 200, "%s is %s: a whole number", t->name, t->dtype == D_INT ? "INT" : "DINT");
+                return 1;
+            }
+            if ((t->lim & LIM_LO) && x < t->lo) {
+                snprintf(err, 12, "LIMIT");
+                snprintf(msg, 200, "%s = %g is below its min %g", t->name, x, t->lo);
+                return 1;
+            }
+            if ((t->lim & LIM_HI) && x > t->hi) {
+                snprintf(err, 12, "LIMIT");
+                snprintf(msg, 200, "%s = %g is above its max %g", t->name, x, t->hi);
+                return 1;
+            }
+            if (t->dtype == D_REAL) p->v.f = (float)x;
+            else p->v.i = (int32_t)x;
+        } else {
+            snprintf(err, 12, "VALUE");
+            snprintf(msg, 200, "%s is %s — not supported in a recipe yet", t->name, t->dtype == D_STRING ? "STRING" : "a structure");
+            return 1;
+        }
+        rs->n++;
+    }
+    return 0;
+}
+static void recipe_value(cJSON *o, const Tag *t, Value v)
+{
+    if (t->dtype == D_BOOL) cJSON_AddBoolToObject(o, t->name, v.b != 0);
+    else cJSON_AddNumberToObject(o, t->name, t->dtype == D_REAL ? (double)v.f : (double)v.i);
+}
+char *msg_recipe(uint64_t ts, const RecipeActive *ra)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"recipe\",\"ts\":%llu,\"active\":", (unsigned long long)ts);
+    if (!ra || !ra->set) rc |= buf_str(&b, "null");
+    else {
+        rc |= buf_str(&b, "{\"recipe\":");
+        rc |= json_esc(&b, ra->id);
+        rc |= buf_fmt(&b, ",\"version\":%d,\"by\":", (int)ra->version);
+        rc |= json_esc(&b, ra->by);
+        rc |= buf_str(&b, ",\"at\":");
+        rc |= json_esc(&b, ra->at);
+        rc |= buf_str(&b, "}");
+    }
+    rc |= buf_str(&b, "}");
+    return buf_done(&b, rc);
+}
+int recipe_active_save(const RecipeActive *ra, const RecipeSet *rs, const TagDB *db, Err *e)
+{
+    cJSON *root = cJSON_CreateObject(), *vals = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "schema", "spm.recipe-active/1");
+    cJSON_AddStringToObject(root, "recipe", ra->id);
+    cJSON_AddNumberToObject(root, "version", ra->version);
+    cJSON_AddStringToObject(root, "by", ra->by);
+    cJSON_AddStringToObject(root, "at", ra->at);
+    for (uint16_t i = 0; i < rs->n; i++) recipe_value(vals, &db->t[rs->p[i].tag], rs->p[i].v);
+    cJSON_AddItemToObject(root, "values", vals);
+    char *text = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!text) return err_set(e, 2, "out of memory (recipe_active.json)");
+    char tmp[SPM_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", ra->path);
+    FILE *fp = fopen(tmp, "wb"); /* beside, then renamed over: never half a file */
+    int rc = !fp || fputs(text, fp) < 0 || fputs("\n", fp) < 0;
+    if (fp && fclose(fp)) rc = 1;
+    cJSON_free(text);
+    if (rc || os_replace_file(tmp, ra->path)) return err_set(e, 2, "cannot write %s", ra->path);
+    return 0;
+}
+int recipe_active_load(const char *path, TagDB *db, RecipeActive *ra, Err *e)
+{
+    memset(ra, 0, sizeof *ra);
+    ra->path = path;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0; /* no recipe loaded yet: the defaults of tags.json */
+    fclose(fp);
+    Arena a;
+    char *text = NULL;
+    size_t len = 0;
+    if (arena_init(&a, 4u << 20)) return err_set(e, 2, "out of memory (recipe_active.json)");
+    if (os_read_file(path, &a, &text, &len, e)) {
+        arena_free(&a);
+        return 2;
+    }
+    cJSON *root = cJSON_ParseWithLength(text, len);
+    arena_free(&a);
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "recipe"), *ver = cJSON_GetObjectItemCaseSensitive(root, "version"),
+                *by = cJSON_GetObjectItemCaseSensitive(root, "by"), *at = cJSON_GetObjectItemCaseSensitive(root, "at"),
+                *vals = cJSON_GetObjectItemCaseSensitive(root, "values");
+    int rc = 0;
+    RecipeSet *rs = (RecipeSet *)calloc(1, sizeof *rs);
+    char err[12], msg[200];
+    if (!rs) rc = err_set(e, 2, "out of memory (recipe_active.json)");
+    else if (!cJSON_IsString(id) || !cJSON_IsNumber(ver) || !cJSON_IsObject(vals))
+        rc = err_set(e, 2, "%s: not an active recipe (recipe, version, values missing)", path);
+    else if (recipe_parse(vals, db, rs, err, msg)) /* tags.json may have changed since: a value it no longer allows stops the start */
+        rc = err_set(e, 2, "%s: %s", path, msg);
+    else {
+        for (uint16_t i = 0; i < rs->n; i++) db->t[rs->p[i].tag].v = db->t[rs->p[i].tag].prev = rs->p[i].v;
+        ra->set = 1;
+        snprintf(ra->id, sizeof ra->id, "%s", id->valuestring);
+        ra->version = (int32_t)ver->valuedouble;
+        snprintf(ra->by, sizeof ra->by, "%s", cJSON_IsString(by) ? by->valuestring : "?");
+        snprintf(ra->at, sizeof ra->at, "%s", cJSON_IsString(at) ? at->valuestring : "");
+    }
+    free(rs);
+    cJSON_Delete(root);
+    return rc;
 }
 
 /* ---------------------------------------------------------------- encode: what the studio receives */
@@ -354,11 +531,33 @@ static int point_vals(Buf *b, const TagDB *db, const PointDef *pd, const float *
 }
 static int audit_fields(Buf *b, const char *stamp, const TagDB *db, const Ev *e)
 {
-    const Tag *t = &db->t[e->tag];
     int rc = buf_str(b, "\"time\":");
     rc |= json_esc(b, stamp);
     rc |= buf_str(b, ",\"user\":");
     rc |= json_esc(b, e->by);
+    if (e->type == EV_RECIPE && e->free_me) { /* step 40: a recipe load is audited (design N10) */
+        const RecipeSet *rs = (const RecipeSet *)e->free_me;
+        rc |= buf_str(b, ",\"action\":\"recipe_load\",\"tag\":");
+        char what[40];
+        snprintf(what, sizeof what, "%s v%d", rs->id, (int)rs->version);
+        rc |= json_esc(b, what);
+        rc |= buf_str(b, ",\"kind\":\"RECIPE\",\"value\":{");
+        for (uint16_t i = 0; i < rs->n; i++) {
+            const Tag *pt = &db->t[rs->p[i].tag];
+            rc |= buf_str(b, i ? "," : "");
+            rc |= json_esc(b, pt->name);
+            rc |= pt->dtype == D_BOOL ? buf_str(b, rs->p[i].v.b ? ":true" : ":false") : buf_fmt(b, ":%.7g", val_num(pt, rs->p[i].v));
+        }
+        rc |= buf_str(b, "},\"was\":{");
+        for (uint16_t i = 0; i < rs->n; i++) {
+            const Tag *pt = &db->t[rs->p[i].tag];
+            rc |= buf_str(b, i ? "," : "");
+            rc |= json_esc(b, pt->name);
+            rc |= pt->dtype == D_BOOL ? buf_str(b, rs->p[i].was.b ? ":true" : ":false") : buf_fmt(b, ":%.7g", val_num(pt, rs->p[i].was));
+        }
+        return rc | buf_str(b, "}");
+    }
+    const Tag *t = &db->t[e->tag];
     if (e->type == EV_TEACH) { /* step 39: teach is audited (design N10) */
         rc |= buf_str(b, ",\"action\":\"teach\",\"tag\":");
         rc |= json_esc(b, t->name);
@@ -677,6 +876,7 @@ static void on_ready(struct mg_connection *conn, void *user)
     send_conn(conn, msg_forces(ts, c->c.db, c->forces));
     if (c->last_nax) send_conn(conn, msg_axes(ts, c->c.db, c->last_ax, c->last_nax)); /* step 39: N05 (a card with axes) */
     if (c->c.points) send_conn(conn, msg_points(ts, c->c.db, c->c.points));
+    if (c->c.recipe) send_conn(conn, msg_recipe(ts, c->c.recipe)); /* step 40: N06 */
     uint32_t n = c->n_cl;
     os_mutex_unlock(&c->lock);
     c->c.log("link: studio connected (%u connected)", n);
@@ -735,6 +935,24 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
             c->c.log("download: program %s, %u flow%s, %u step%s (tags_crc %s)", p.crc, p.n_flows, p.n_flows == 1 ? "" : "s", p.n_steps,
                      p.n_steps == 1 ? "" : "s", p.tags_crc);
         }
+        if (m.cmd.op == OP_RECIPE_LOAD) { /* step 40: names → ids, kinds, types and limits here; the RT cycle only writes */
+            char err[12], why[200];
+            RecipeSet *rs = (RecipeSet *)calloc(1, sizeof *rs);
+            if (!rs || recipe_parse(m.values, c->c.db, rs, err, why)) {
+                if (!rs) {
+                    snprintf(err, sizeof err, "BUSY");
+                    snprintf(why, sizeof why, "out of memory");
+                }
+                c->c.log("recipe %s v%d refused: %s %s", m.cmd.code, (int)m.cmd.value, err, why);
+                answer(c, conn, m.cmd.id, err, why);
+                free(rs);
+                break;
+            }
+            snprintf(rs->id, sizeof rs->id, "%s", m.cmd.code);
+            rs->version = (int32_t)m.cmd.value;
+            snprintf(rs->by, sizeof rs->by, "%s", m.cmd.user[0] ? m.cmd.user : "unknown user");
+            m.cmd.rs = rs;
+        }
         os_mutex_lock(&c->lock);
         Client *k = client_of(c, conn);
         m.cmd.client = k ? k->id : 0;
@@ -742,7 +960,11 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
         os_mutex_unlock(&c->lock);
         if (full) {
             free(m.cmd.prog);
+            free(m.cmd.rs);
             answer(c, conn, m.cmd.id, "BUSY", "command queue full");
+        } else if (m.cmd.op == OP_RECIPE_LOAD) {
+            c->c.log("cmd recipe_load %s v%d (%u value%s) by %s", m.cmd.code, (int)m.cmd.value, m.cmd.rs->n, m.cmd.rs->n == 1 ? "" : "s",
+                     m.cmd.rs->by);
         } else if (m.cmd.op >= OP_JOG && m.cmd.op != OP_JOG) { /* step 39: a jog comes every 100 ms while held — not logged */
             const char *nm = m.cmd.tag >= 0 && m.cmd.tag < c->c.db->n ? c->c.db->t[m.cmd.tag].name : "?";
             c->c.log("cmd %s %s%s%s", OP_NAMES[m.cmd.op], nm, m.cmd.user[0] ? " by " : "", m.cmd.user);
@@ -879,6 +1101,32 @@ void comm_pump(Comm *c)
             broadcast(c, msg_audit(ts, stamp, c->c.db, &e));
             break;
         }
+        case EV_RECIPE: { /* step 40: the active recipe, recipe_active.json, the studio, the audit file */
+            const RecipeSet *rs = (const RecipeSet *)e.free_me;
+            if (!rs || !c->c.recipe) break;
+            char stamp[24];
+            os_stamp_text(ts, stamp);
+            RecipeActive *ra = c->c.recipe;
+            ra->set = 1;
+            snprintf(ra->id, sizeof ra->id, "%s", rs->id);
+            ra->version = rs->version;
+            snprintf(ra->by, sizeof ra->by, "%s", rs->by);
+            snprintf(ra->at, sizeof ra->at, "%s", stamp);
+            Err re = {""};
+            if (ra->path && recipe_active_save(ra, rs, c->c.db, &re)) c->c.log("recipe: %s", re.msg);
+            broadcast(c, msg_recipe(ts, ra));
+            char *line = audit_line(stamp, c->c.db, &e);
+            if (line && c->c.audit_path) {
+                FILE *fp = fopen(c->c.audit_path, "ab");
+                if (fp) {
+                    fputs(line, fp);
+                    fclose(fp);
+                }
+            }
+            free(line);
+            broadcast(c, msg_audit(ts, stamp, c->c.db, &e));
+            break;
+        }
         case EV_FREE:
         case EV_LOG: break;
         }
@@ -897,6 +1145,9 @@ void comm_pump(Comm *c)
         }
         else if (e.type == EV_TEACH && e.tag >= 0 && e.tag < c->c.db->n)
             c->c.log("teach %s by %s → %s", c->c.db->t[e.tag].name, e.by, c->c.points ? c->c.points->path : "(not saved)");
+        else if (e.type == EV_RECIPE)
+            c->c.log("recipe %s v%d loaded by %s (%u value%s) → %s", e.code, (int)e.tag, e.by, e.free_me ? ((const RecipeSet *)e.free_me)->n : 0u,
+                     e.free_me && ((const RecipeSet *)e.free_me)->n == 1 ? "" : "s", c->c.recipe && c->c.recipe->path ? c->c.recipe->path : "(not saved)");
         else if (e.type == EV_RES && !e.ok)
             c->c.log("refused: %s %s", e.err, e.msg);
         else if (e.type == EV_RES && e.crc[0])

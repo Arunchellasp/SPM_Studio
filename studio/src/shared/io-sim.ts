@@ -27,15 +27,15 @@ export interface ForceEntry {
   by: string
   time: string
 }
-export type AuditAction = 'force' | 'unforce' | 'simulate' | 'teach'
+export type AuditAction = 'force' | 'unforce' | 'simulate' | 'teach' | 'recipe_load'
 export interface AuditEntry {
   time: string // "2026-11-30 08:41:07.123"
   user: string
   action: AuditAction
   tag: string
   kind: string
-  value: IoValue | Record<string, number> // step 39: teach → the point's values by axis
-  was: IoValue | Record<string, number>
+  value: IoValue | Record<string, number | boolean> // step 39: teach → the point's values by axis · step 40: a recipe's values
+  was: IoValue | Record<string, number | boolean>
   why?: string
 }
 export interface IoEvent {

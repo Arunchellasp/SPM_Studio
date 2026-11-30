@@ -1,0 +1,19 @@
+{
+  "schema": "spm.recipe/1",
+  "id": "DRY",
+  "title": "Dry run",
+  "versions": [
+    {
+      "version": 1,
+      "status": "released",
+      "values": {
+        "RP_SealTime": 500
+      },
+      "note": "Dry run without parts: the shortest seal",
+      "by": "A. Engineer",
+      "at": "2026-11-12 14:00:00.000",
+      "approved_by": "B. Lead",
+      "approved_at": "2026-11-12 14:20:00.000"
+    }
+  ]
+}

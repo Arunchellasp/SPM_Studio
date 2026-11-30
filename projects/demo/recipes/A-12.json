@@ -1,0 +1,29 @@
+{
+  "schema": "spm.recipe/1",
+  "id": "A-12",
+  "title": "Trim dispensing",
+  "versions": [
+    {
+      "version": 1,
+      "status": "released",
+      "values": {
+        "RP_SealTime": 1200
+      },
+      "note": "First release for the A-12 trim",
+      "by": "A. Engineer",
+      "at": "2026-11-02 09:12:00.000",
+      "approved_by": "B. Lead",
+      "approved_at": "2026-11-02 10:05:00.000"
+    },
+    {
+      "version": 2,
+      "status": "draft",
+      "values": {
+        "RP_SealTime": 1500
+      },
+      "note": "Longer seal for the new nozzle",
+      "by": "A. Engineer",
+      "at": "2026-11-28 15:40:00.000"
+    }
+  ]
+}

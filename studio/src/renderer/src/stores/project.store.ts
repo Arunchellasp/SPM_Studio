@@ -5,6 +5,7 @@
  * Results are shown as toasts — never window.alert.
  */
 import { create } from 'zustand'
+import type { RecipeFile } from '@shared/recipes'
 import type { Addr, MenuCommand, ProjectImportResult, ProjectInfo, StudioApi, Tag, TagKind } from '@shared/ipc'
 import { applyImport } from '@shared/tag-table'
 import { copyStation, generate, type CopySpec, type GenerateSpec } from '../features/tags/tag-bulk'
@@ -62,6 +63,8 @@ interface ProjectState {
   remove: (name: string) => EditResult
   undo: () => boolean
   redo: () => boolean
+  /** step 40 · N06: write recipes/<id>.json; on success the project holds the new file (no undo: every version is kept) */
+  saveRecipe: (recipe: RecipeFile) => Promise<boolean>
   /** step 22 */
   generate: (spec: GenerateSpec) => EditResult
   copyStation: (spec: CopySpec) => EditResult
@@ -110,6 +113,7 @@ export const useProject = create<ProjectState>((set, get) => ({
       const res = await api().project.open()
       if (res.ok) {
         set({ project: res.project, dirty: false, past: [], future: [], saved: res.project.tags.tags })
+        if (res.project.recipeErrors?.length) toast(`Recipe file left out: ${res.project.recipeErrors[0]}`, 'error', 8000) // step 40
         // step 27: the project's flowcharts replace the drawing in N02
         const problems = useSequence.getState().loadProgram(res.project.program ?? null, res.project.tags.tags)
         useOnline.getState().clear()
@@ -219,6 +223,21 @@ export const useProject = create<ProjectState>((set, get) => ({
     const prev = past.at(-1)
     if (!p || !prev) return false
     set({ project: withTags(p, prev), past: past.slice(0, -1), future: [...future, p.tags.tags], dirty: prev !== saved })
+    return true
+  },
+  saveRecipe: async (recipe) => {
+    const p = get().project
+    if (!p) return false
+    const res = await api().project.saveRecipe(recipe)
+    if (!res.ok) {
+      toast(`Recipe not saved: ${firstError(res.errors)}`, 'error', 8000)
+      return false
+    }
+    const cur = get().project
+    if (cur) {
+      const list = (cur.recipes ?? []).filter((r) => r.id !== recipe.id)
+      set({ project: { ...cur, recipes: [...list, recipe].sort((a, b) => a.id.localeCompare(b.id)) } })
+    }
     return true
   },
   redo: () => {

@@ -8,4 +8,5 @@ Contracts shared by the studio (TypeScript) and the runtime (C). Change a schema
 | `tags.schema.json` | P1 step 15 — tag table `spm.tags/1` (one rule block per kind; checked by `studio/src/shared/tags-schema.ts`) |
 | `program.schema.json` | P1 step 27 — editor flowcharts `spm.program/1` (flows per station; checked in `studio/src/main/project/store.ts`) |
 | `rt.schema.json` | P1 step 29 — compiled step table `spm.rt/1` (what the C runtime loads; made by `studio/src/shared/compile.ts`) |
+| `recipe.schema.json` | P1 step 40 — one recipe with every version `spm.recipe/1` (projects/<p>/recipes/<id>.json; checked in `studio/src/main/project/store.ts`, rules in `studio/src/shared/recipes.ts`) |
 | `config` schema | P1 |

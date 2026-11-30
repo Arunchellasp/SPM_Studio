@@ -11,6 +11,7 @@ import { OverviewScreen } from '../features/overview/overview-screen.view'
 import { TagsScreen } from '../features/tags/tags-screen.view'
 import { SequenceScreen } from '../features/sequence/sequence-screen.view'
 import { AlarmsScreen } from '../features/alarms/alarms-screen.view'
+import { RecipesScreen } from '../features/recipes/recipes-screen.view'
 import { MotionScreen } from '../features/motion/motion-screen.view'
 import { IoScreen } from '../features/io/io-screen.view'
 
@@ -77,7 +78,8 @@ export const ALL_SCREENS: ScreenDef[] = [
     icon: 'recipes',
     label: 'Recipes',
     title: 'Recipes › Parameter sets',
-    purpose: 'Versioned sets with compare and approval'
+    purpose: 'Versioned sets with compare and approval',
+    view: RecipesScreen // step 40: recipes/<id>.json, compare, change note, four-eyes approval, load into the runtime
   },
   {
     id: 'alarms',

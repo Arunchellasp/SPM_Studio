@@ -576,6 +576,39 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
         }
         return;
     }
+    case OP_RECIPE_LOAD: { /* step 40 · N06: the values of a released recipe, all in this one cycle */
+        Ev e;
+        memset(&e, 0, sizeof e);
+        e.client = c->client;
+        e.id = c->id;
+        RecipeSet *rs = c->rs;
+        if (m->state != PS_STOPPED && m->state != PS_IDLE && m->state != PS_COMPLETE && m->state != PS_ABORTED) {
+            e.type = EV_RES;
+            snprintf(e.err, sizeof e.err, "STATE");
+            snprintf(e.msg, sizeof e.msg, "a recipe loads only when the program is not running: STOPPED, IDLE, COMPLETE or ABORTED (now %s)",
+                     pack_state_name(m->state));
+            e.free_me = rs; /* not taken: the comm side frees it */
+            evr_push(m->out, &e);
+            return;
+        }
+        for (uint16_t i = 0; i < rs->n; i++) {
+            Tag *t = &db->t[rs->p[i].tag];
+            rs->p[i].was = t->v;
+            t->v = rs->p[i].v;
+        }
+        e.type = EV_RES;
+        e.ok = 1;
+        evr_push(m->out, &e);
+        Ev r; /* who loaded what, the values before: the comm side writes recipe_active.json and the audit line */
+        memset(&r, 0, sizeof r);
+        r.type = EV_RECIPE;
+        snprintf(r.code, sizeof r.code, "%s", rs->id);
+        r.tag = rs->version;
+        snprintf(r.by, sizeof r.by, "%s", rs->by);
+        r.free_me = rs;
+        evr_push(m->out, &r);
+        return;
+    }
     case OP_DOWNLOAD: {
         Ev e;
         memset(&e, 0, sizeof e);

@@ -253,6 +253,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_flow.c"
 #include "test_io.c"
 #include "test_motion.c"
+#include "test_recipe.c"
 
 int main(void)
 {
@@ -297,5 +298,10 @@ int main(void)
     RUN_TEST(test_U39_7_disabled_and_errorstop_refuse_moves_reset_and_enable_bring_it_back);
     RUN_TEST(test_U39_8_a_flows_move_abs_goes_to_the_point_as_taught_now);
     RUN_TEST(test_U39_9_link_jog_decode_axes_points_teach_events_points_json_and_audit);
+    RUN_TEST(test_U40_1_a_recipe_tag_starts_at_its_default_min_and_max_are_read);
+    RUN_TEST(test_U40_2_values_are_checked_against_tags_json);
+    RUN_TEST(test_U40_3_load_only_when_not_running_all_values_in_one_cycle);
+    RUN_TEST(test_U40_4_link_recipe_load_decode_evt_recipe_audit_line);
+    RUN_TEST(test_U40_5_recipe_active_json_written_after_a_load_read_at_start_up);
     return UNITY_END();
 }

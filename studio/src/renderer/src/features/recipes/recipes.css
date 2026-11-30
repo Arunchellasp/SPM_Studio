@@ -1,0 +1,139 @@
+/* N06 Recipes (Improved design › N06 at 1920 × 1080): list 420 : compare 1250 (step 9 rule: proportions) */
+.n06 {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 420fr) minmax(0, 1250fr);
+  gap: var(--gap);
+}
+.n06-empty {
+  grid-column: 1 / -1;
+  max-width: 640px;
+}
+.n06-list,
+.n06-compare {
+  min-height: 0;
+  overflow: auto;
+}
+.n06-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.n06-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.n06-item:hover {
+  background: var(--hover);
+}
+.n06-item:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.n06-item[aria-pressed='true'] {
+  background: var(--accent-lt);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.n06-item-name {
+  font-weight: 600;
+}
+.n06-item-st {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.n06-st-active .n06-item-st {
+  color: var(--st-execute);
+  font-weight: 700;
+}
+.n06-st-draft .n06-item-st,
+.n06-st-waiting .n06-item-st {
+  color: var(--text);
+  font-style: italic;
+}
+.n06-active {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.n06-pick {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+.n06-meta {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.n06-cell {
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  padding: 0 6px;
+}
+.n06-cell:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.n06-cell-bad {
+  border-color: var(--error);
+}
+.n06-note {
+  margin: 12px 0 0;
+}
+.n06-compare .field-block {
+  margin-top: 12px;
+}
+.n06-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.n06-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.n06-preview {
+  border-collapse: collapse;
+  margin-top: 10px;
+  width: 100%;
+}
+.n06-preview th,
+.n06-preview td {
+  border: 1px solid var(--table-line);
+  padding: 4px 10px;
+  text-align: right;
+}
+.n06-preview th:first-child,
+.n06-preview td:first-child {
+  text-align: left;
+}
+.n06-preview th {
+  background: var(--table-head);
+  color: var(--on-accent);
+}
+.n06-diff td {
+  background: var(--warn-bg);
+  font-weight: 700;
+}
