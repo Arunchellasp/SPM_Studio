@@ -7,6 +7,7 @@ import { create } from 'zustand'
 import { TraceRecorder, decodeTraceFrame, traceStart, type RecordSpec, type TraceSignal } from '@shared/trace'
 import { runtimeCommand } from './runtime-command'
 import { useUi } from './ui.store'
+import { DEFAULT_SPEC } from '../features/trace/trace'
 
 interface TraceState {
   /** 'starting': trace_start sent, no answer yet */
@@ -19,9 +20,31 @@ interface TraceState {
   bad: number
   /** bumped ~10 times a second while frames come: the screen re-renders on it */
   tick: number
+  /** the screen's choices (signal keys, trigger, times) — kept here so they survive a visit to another screen
+   *  (found on the PC: back from N04 the form showed the defaults beside a recording of other signals) */
+  form: TraceForm
+}
+export interface TraceForm {
+  /** null = the first pick of the project */
+  picked: string[] | null
+  /** null = not chosen yet (the first BOOL) */
+  trigger: string | null
+  edge: 'rising' | 'falling'
+  level: string
+  preS: string
+  lengthS: string
+}
+export const FORM0: TraceForm = {
+  picked: null,
+  trigger: null,
+  edge: 'rising',
+  level: '0',
+  preS: String(DEFAULT_SPEC.preS),
+  lengthS: String(DEFAULT_SPEC.lengthS)
 }
 
-export const useTrace = create<TraceState>(() => ({ phase: 'idle', rec: null, signals: [], wallStart: 0, bad: 0, tick: 0 }))
+export const useTrace = create<TraceState>(() => ({ phase: 'idle', rec: null, signals: [], wallStart: 0, bad: 0, tick: 0, form: FORM0 }))
+export const setTraceForm = (patch: Partial<TraceForm>): void => useTrace.setState((s) => ({ form: { ...s.form, ...patch } }))
 
 let connected = false
 let dirty = false

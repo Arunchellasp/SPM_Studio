@@ -14,6 +14,11 @@ describe('N08 (step 42): what the screen offers and says', () => {
     expect(tp.stepLabel(0, 2)).toBe('s2 closed (Wait input)') // the compiled step table, as the runtime runs it
     expect(tp.stepLabel(0, 3)).toBe('s3 pick (Move)')
     expect(tp.stepLabel(0, 99)).toBe('step 99')
+    // a second flow still being drawn (found on the PC): the first keeps its labels, the unfinished one has numbers
+    const half = { ...program, flows: [...program.flows, { ...program.flows[0]!, id: 'f2', name: 'S2_Main', edges: [] }] } as ProgramFile
+    const tp2 = traceProject(tags, half)
+    expect(tp2.stepLabel(0, 2)).toBe('s2 closed (Wait input)')
+    expect(tp2.stepLabel(1, 2)).toBe('step 2')
     const first = defaultPick(tp.signals)
     expect(first.map((k) => tp.signals.find((s) => keyOf(s) === k)!.name)).toEqual([
       `${program.flows[0]!.name}.Step`,

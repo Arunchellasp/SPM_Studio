@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { ScreenDef } from '../../app/screens'
 import { Button } from '../../components/button.view'
 import { Card } from '../../components/card.view'
@@ -9,12 +9,11 @@ import { Table, type Column } from '../../components/table.view'
 import { TRACE_MAX, stepTable, traceCsv, type StepRow, type TraceSignal } from '@shared/trace'
 import { useLive } from '../../stores/live.store'
 import { useProject } from '../../stores/project.store'
-import { startRecording, stopRecording, useTrace } from '../../stores/trace.store'
+import { setTraceForm, startRecording, stopRecording, useTrace } from '../../stores/trace.store'
 import { useUi } from '../../stores/ui.store'
 import { toast } from '../../stores/feedback.store'
 import { Scope } from './scope.view'
 import {
-  DEFAULT_SPEC,
   clockMs,
   defaultPick,
   keyOf,
@@ -39,19 +38,14 @@ export function TraceScreen({ screen }: { screen: ScreenDef }): React.JSX.Elemen
   const project = useProject((s) => s.project)
   const openProject = useProject((s) => s.open)
   const tp = useMemo(() => traceProject(project?.tags, project?.program), [project])
-  const [picked, setPicked] = useState<string[] | null>(null)
+  const form = useTrace((s) => s.form)
+  const picked = form.picked
   const keys = picked ?? defaultPick(tp.signals)
   const chosen = keys.map((k) => tp.signals.find((s) => keyOf(s) === k)).filter((s): s is TraceSignal => !!s)
   const firstBool = chosen.find((s) => s.kind === 'tag' && s.bool)
-  const [ui, setUi] = useState<UiSpec>({
-    trigger: '',
-    edge: 'rising',
-    level: '0',
-    preS: String(DEFAULT_SPEC.preS),
-    lengthS: String(DEFAULT_SPEC.lengthS)
-  })
+  const ui: UiSpec = { trigger: '', edge: form.edge, level: form.level, preS: form.preS, lengthS: form.lengthS }
   /** null = not chosen yet: the first BOOL signal, rising (the design: 'Plasma.Ready falling edge') */
-  const [trigChoice, setTrigChoice] = useState<string | null>(null)
+  const trigChoice = form.trigger
   const want = trigChoice ?? (firstBool ? keyOf(firstBool) : '')
   const trigger = chosen.some((x) => keyOf(x) === want) ? want : ''
   const spec = recordSpec({ ...ui, trigger }, chosen)
@@ -76,14 +70,12 @@ export function TraceScreen({ screen }: { screen: ScreenDef }): React.JSX.Elemen
       </div>
     )
 
-  const toggle = (k: string): void => {
-    setPicked(keys.includes(k) ? keys.filter((x) => x !== k) : [...keys, k])
-    if (trigChoice === null) setTrigChoice(trigger) // the default trigger stays when the list changes
-  }
-  const set = (patch: Partial<UiSpec>): void => {
-    if (patch.trigger !== undefined) setTrigChoice(patch.trigger)
-    setUi({ ...ui, ...patch })
-  }
+  const toggle = (k: string): void =>
+    setTraceForm({
+      picked: keys.includes(k) ? keys.filter((x) => x !== k) : [...keys, k],
+      ...(trigChoice === null ? { trigger } : {}) // the default trigger stays when the list changes
+    })
+  const set = (patch: Partial<UiSpec>): void => setTraceForm(patch)
   const trigSig = chosen.find((s) => keyOf(s) === trigger)
   const trigBool = !!trigSig && trigSig.kind === 'tag' && trigSig.bool
 

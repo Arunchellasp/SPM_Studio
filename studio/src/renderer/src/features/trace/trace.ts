@@ -37,12 +37,22 @@ export interface TraceProject {
 export function traceProject(tags: TagFile | undefined, program: ProgramFile | null | undefined): TraceProject {
   const flows = program?.flows ?? []
   const signals = traceCatalog(tags?.tags ?? [], flows)
-  const r = tags && program ? compile(program, tags) : null
-  const rt = r && r.ok ? r.rt : null
+  // the step tables as the runtime runs them; a flow still being drawn must not take the labels of the others away
+  // (found on the PC: an unfinished S2 left S1's steps as 'step 6'), so a program that does not compile is read flow by flow
+  const steps: ({ src: string; op: string }[] | undefined)[] = []
+  if (tags && program) {
+    const r = compile(program, tags)
+    if (r.ok) r.rt.flows.forEach((f, i) => (steps[i] = f.steps))
+    else
+      program.flows.forEach((f, i) => {
+        const one = compile({ ...program, flows: [f] }, tags)
+        if (one.ok) steps[i] = one.rt.flows[0]?.steps
+      })
+  }
   return {
     signals,
     stepLabel: (flow, pc) => {
-      const s = rt?.flows[flow]?.steps[pc]
+      const s = steps[flow]?.[pc]
       return s ? `s${pc} ${s.src} (${OP_TITLE[s.op] ?? s.op})` : `step ${pc}`
     }
   }

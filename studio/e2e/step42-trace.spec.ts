@@ -79,7 +79,9 @@ test('UI-42.2 the roadmap’s “done when”: a 1 kHz signal shown without drop
   expect(Math.max(...cyc)).toBeLessThanOrEqual(1010)
 })
 
-test('UI-42.3 trigger on an input: armed, the sensor comes, the pre-trigger is there, the trigger time is shown', async ({ page }) => {
+test('UI-42.3 trigger on an input: armed, the sensor comes while another screen is open, the pre-trigger is there, the form is kept', async ({
+  page
+}) => {
   await openTrace(page)
   await only(page, ['DI_S1_PartPresent', 'Cycle time (µs)'])
   await page.getByLabel('Trigger', { exact: true }).selectOption({ label: 'DI_S1_PartPresent' })
@@ -89,9 +91,17 @@ test('UI-42.3 trigger on an input: armed, the sensor comes, the pre-trigger is t
   await expect(page.getByTestId('trace-status')).toHaveText('Armed — waiting for DI_S1_PartPresent ↑ rising')
   await page.waitForTimeout(1200)
   await expect(page.getByTestId('trace-status')).toHaveText(/^Armed/) // nothing happened yet
+  // the part arrives while another screen is open (as on the PC: Simulate in N04); the recording and the form wait
+  await page.locator('.rail-item', { hasText: 'Operate' }).click()
   const id = 9 // DI_S1_PartPresent is tag 9 of the demo
-  expect((await command(page, 'write', { tag: id, value: true, user: 'A. Engineer' })).ok).toBe(true) // the part arrives
+  expect((await command(page, 'write', { tag: id, value: true, user: 'A. Engineer' })).ok).toBe(true)
+  await page.waitForTimeout(2500)
+  await page.locator('.rail-item', { hasText: 'Trace' }).click()
   await expect(page.getByTestId('trace-status')).toHaveText('Done', { timeout: 6000 })
+  await expect(pick(page, 'DI_S1_PartPresent')).toBeChecked() // the form as it was, not the first pick again
+  await expect(pick(page, 'DO_S1_ClampValve')).not.toBeChecked()
+  await expect(page.getByLabel('Trigger', { exact: true })).toHaveValue('t9')
+  await expect(page.getByLabel('Record length')).toHaveValue('2')
   await expect(page.getByTestId('trigger-at')).toHaveText(/^trigger \d\d:\d\d:\d\d\.\d{3}$/)
   await expect(page.getByTestId('trace-rate')).toHaveText('2,000 samples · 1000 / s · no gaps')
   const rows = (await csvOf(page)).slice(1).map((r) => r.split(',').map(Number))
