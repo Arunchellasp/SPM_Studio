@@ -471,7 +471,7 @@ static void test_U36_8_websocket_round_trip_connect_ping_command_download(void)
     vtri_publish(&vt, &db, NULL, 0);
     machine_init(&m, &r, 0);
     volatile uint32_t cmax = 1042;
-    CommConf cc = {17600, "0.3.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, NULL, NULL, NULL};
+    CommConf cc = {17600, "0.3.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, NULL, NULL, NULL, NULL};
     Comm *cm = comm_start(&cc, &e);
     TEST_ASSERT_NOT_NULL_MESSAGE(cm, e.msg);
     Comm *twice = comm_start(&cc, &e); /* the port is taken: a clear reason (exit code 6) */

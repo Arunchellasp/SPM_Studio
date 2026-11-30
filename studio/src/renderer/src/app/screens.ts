@@ -10,6 +10,7 @@ import { AdminScreen } from '../features/admin/admin-screen.view'
 import { OverviewScreen } from '../features/overview/overview-screen.view'
 import { TagsScreen } from '../features/tags/tags-screen.view'
 import { SequenceScreen } from '../features/sequence/sequence-screen.view'
+import { TraceScreen } from '../features/trace/trace-screen.view'
 import { AlarmsScreen } from '../features/alarms/alarms-screen.view'
 import { RecipesScreen } from '../features/recipes/recipes-screen.view'
 import { MotionScreen } from '../features/motion/motion-screen.view'
@@ -96,7 +97,8 @@ export const ALL_SCREENS: ScreenDef[] = [
     icon: 'trace',
     label: 'Trace',
     title: 'Trace › Scope',
-    purpose: 'Record signals and step changes with a trigger'
+    purpose: 'Record signals and step changes with a trigger',
+    view: TraceScreen // step 42: up to 8 signals every cycle (1 kHz) from the runtime, trigger, pre-trigger, step table
   },
   { id: 'data', code: 'N09', icon: 'data', label: 'Data', title: 'Data › Production and OEE', purpose: 'Production, OEE and traceability' },
   {

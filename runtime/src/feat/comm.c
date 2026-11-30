@@ -53,7 +53,7 @@ static char *buf_done(Buf *b, int rc)
 /* ---------------------------------------------------------------- decode: one text frame from the studio */
 static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all",
                                               "jog", "halt", "home", "power", "axis_reset", "move", "move_point", "teach",
-                                              "recipe_load", "shelve", "unshelve", "alarm_flood"};
+                                              "recipe_load", "shelve", "unshelve", "alarm_flood", "trace_start", "trace_stop"};
 
 static void bad(Msg *m, const char *err, const char *fmt, ...)
 {
@@ -144,6 +144,42 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
                 }
                 m->cmd.value = num->valuedouble;
             }
+            break;
+        }
+        case OP_TRACE_START: { /* step 42: tags (ids), steps (flow numbers), cycle — kinds against tags.json in on_data */
+            const cJSON *tags = cJSON_GetObjectItemCaseSensitive(root, "tags"), *steps = cJSON_GetObjectItemCaseSensitive(root, "steps");
+            const cJSON *cyc = cJSON_GetObjectItemCaseSensitive(root, "cycle");
+            if ((tags && !cJSON_IsArray(tags)) || (steps && !cJSON_IsArray(steps)) || (cyc && !cJSON_IsBool(cyc))) {
+                bad(m, "VALUE", "tags and steps must be lists of numbers, cycle true or false");
+                break;
+            }
+            int total = cJSON_GetArraySize(tags) + cJSON_GetArraySize(steps) + (cJSON_IsTrue(cyc) ? 1 : 0);
+            if (total < 1 || total > TRACE_SIG) {
+                bad(m, "VALUE", "trace 1 … %d signals (asked for %d)", TRACE_SIG, total);
+                break;
+            }
+            const cJSON *x;
+            cJSON_ArrayForEach(x, tags)
+            {
+                char s[64];
+                js_string(x, s, sizeof s);
+                if (!cJSON_IsNumber(x) || x->valuedouble < 0 || x->valuedouble > 65535 || x->valuedouble != (double)(int32_t)x->valuedouble) {
+                    bad(m, "UNKNOWN_TAG", "no tag %s in tags.json", s);
+                    break;
+                }
+                m->cmd.sig[m->cmd.nsig++] = (TraceSig){TK_TAG, (uint16_t)x->valuedouble};
+            }
+            if (m->kind == MSG_BAD_CMD) break;
+            cJSON_ArrayForEach(x, steps)
+            {
+                if (!cJSON_IsNumber(x) || x->valuedouble < 0 || x->valuedouble >= FLOW_MAX || x->valuedouble != (double)(int32_t)x->valuedouble) {
+                    bad(m, "VALUE", "steps are flow numbers 0 … %d", FLOW_MAX - 1);
+                    break;
+                }
+                m->cmd.sig[m->cmd.nsig++] = (TraceSig){TK_STEP, (uint16_t)x->valuedouble};
+            }
+            if (m->kind == MSG_BAD_CMD) break;
+            if (cJSON_IsTrue(cyc)) m->cmd.sig[m->cmd.nsig++] = (TraceSig){TK_CYCLE, 0};
             break;
         }
         case OP_RECIPE_LOAD: { /* step 40: the shape here; names, kinds and limits against tags.json in on_data */
@@ -434,7 +470,8 @@ char *msg_res(const Ev *e)
     } else if (e->crc[0]) {
         rc |= buf_str(&b, ",\"crc\":");
         rc |= json_esc(&b, e->crc);
-    }
+    } else if (e->gen)
+        rc |= buf_fmt(&b, ",\"gen\":%u", e->gen); /* step 42: trace_start */
     rc |= buf_str(&b, "}");
     return buf_done(&b, rc);
 }
@@ -850,7 +887,12 @@ struct Comm {
     uint8_t last_nax;
     int32_t step_pending[FLOW_MAX]; /* -1 = nothing to send */
     uint64_t step_sent_us[FLOW_MAX];
+    /* step 42 · N08: the trace samples go out in binary frames of up to 500, at least every 20 ms */
+    TraceSample *tbuf;
+    uint8_t *tframe;
+    uint64_t trace_sent_us;
 };
+#define TRACE_SEND_US 20000u
 #define STEP_EV_US 20000u
 
 static void send_conn(struct mg_connection *conn, char *text) /* frees text */
@@ -917,6 +959,13 @@ static void on_close(const struct mg_connection *conn, void *user)
         c->n_cl--;
     }
     uint32_t n = c->n_cl;
+    if (!n && c->c.trace) { /* step 42: nobody to send a trace to — the RT cycle stops sampling */
+        Cmd stop;
+        memset(&stop, 0, sizeof stop);
+        stop.op = OP_TRACE_STOP;
+        stop.tag = -1;
+        cmdq_push(c->c.cmdq, &stop);
+    }
     os_mutex_unlock(&c->lock);
     c->c.log("link: studio disconnected (%u connected)", n);
 }
@@ -979,6 +1028,14 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
             snprintf(rs->by, sizeof rs->by, "%s", m.cmd.user[0] ? m.cmd.user : "unknown user");
             m.cmd.rs = rs;
         }
+        if (m.cmd.op == OP_TRACE_START) { /* step 42: the tags' kinds here; the RT cycle only starts sampling */
+            char err[12], why[200];
+            if (trace_check(&m.cmd, c->c.db, err, why)) {
+                c->c.log("trace refused: %s %s", err, why);
+                answer(c, conn, m.cmd.id, err, why);
+                break;
+            }
+        }
         os_mutex_lock(&c->lock);
         Client *k = client_of(c, conn);
         m.cmd.client = k ? k->id : 0;
@@ -991,6 +1048,7 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
         } else if (m.cmd.op == OP_RECIPE_LOAD) {
             c->c.log("cmd recipe_load %s v%d (%u value%s) by %s", m.cmd.code, (int)m.cmd.value, m.cmd.rs->n, m.cmd.rs->n == 1 ? "" : "s",
                      m.cmd.rs->by);
+        } else if (m.cmd.op == OP_TRACE_START || m.cmd.op == OP_TRACE_STOP) { /* step 42: the RT side logs what it did */
         } else if (m.cmd.op >= OP_JOG && m.cmd.op != OP_JOG) { /* step 39: a jog comes every 100 ms while held — not logged */
             const char *nm = m.cmd.tag >= 0 && m.cmd.tag < c->c.db->n ? c->c.db->t[m.cmd.tag].name : "?";
             c->c.log("cmd %s %s%s%s", OP_NAMES[m.cmd.op], nm, m.cmd.user[0] ? " by " : "", m.cmd.user);
@@ -1023,6 +1081,19 @@ Comm *comm_start(const CommConf *conf, Err *e)
         err_set(e, 1, "out of memory");
         return NULL;
     }
+    if (conf->trace) { /* step 42 */
+        c->tbuf = (TraceSample *)calloc(TRACE_FRAME_MAX, sizeof(TraceSample));
+        c->tframe = (uint8_t *)malloc(TRACE_HDR + (size_t)TRACE_FRAME_MAX * (8u + 4u * TRACE_SIG));
+        if (!c->tbuf || !c->tframe) {
+            free(c->tbuf);
+            free(c->tframe);
+            free(c->forces);
+            free(c->last);
+            free(c);
+            err_set(e, 1, "out of memory");
+            return NULL;
+        }
+    }
     memcpy(c->last, vtri_read(conf->values), sizeof(Value) * conf->db->n);
     const AxisView *av = vtri_axes(conf->values, &c->last_nax); /* step 39 */
     memcpy(c->last_ax, av, sizeof(AxisView) * c->last_nax);
@@ -1054,8 +1125,43 @@ Comm *comm_start(const CommConf *conf, Err *e)
     return c;
 }
 
+/* step 42: one binary frame to every studio */
+static void trace_send(Comm *c, uint32_t count)
+{
+    size_t size = trace_frame(c->tbuf, count, os_atomic_load(&c->c.trace->dropped), c->tframe,
+                              TRACE_HDR + (size_t)TRACE_FRAME_MAX * (8u + 4u * TRACE_SIG));
+    if (!size) return;
+    os_mutex_lock(&c->lock);
+    for (int i = 0; i < CLIENT_MAX; i++)
+        if (c->cl[i].conn) mg_websocket_write(c->cl[i].conn, MG_WEBSOCKET_OPCODE_BINARY, (const char *)c->tframe, size);
+    os_mutex_unlock(&c->lock);
+}
+static void trace_pump(Comm *c)
+{
+    TraceRing *r = c->c.trace;
+    if (!r || !c->tbuf) return;
+    uint32_t pending = os_atomic_load(&r->head) - r->tail;
+    uint64_t now = os_now_us();
+    if (!pending || (pending < 50u && now - c->trace_sent_us < TRACE_SEND_US)) return;
+    c->trace_sent_us = now;
+    uint32_t k = 0;
+    while (!trace_pop(r, &c->tbuf[k])) {
+        if (k && (c->tbuf[k].gen != c->tbuf[0].gen || c->tbuf[k].n != c->tbuf[0].n)) { /* a new trace: its own frames */
+            trace_send(c, k);
+            c->tbuf[0] = c->tbuf[k];
+            k = 0;
+        }
+        if (++k == TRACE_FRAME_MAX) {
+            trace_send(c, k);
+            k = 0;
+        }
+    }
+    if (k) trace_send(c, k);
+}
+
 void comm_pump(Comm *c)
 {
+    trace_pump(c);
     Ev e;
     while (!evr_pop(c->c.events, &e)) {
         uint64_t ts = os_wall_ms();
@@ -1231,6 +1337,8 @@ void comm_stop(Comm *c)
     mg_stop(c->ctx);
     mg_exit_library();
     os_mutex_free(&c->lock);
+    free(c->tbuf);
+    free(c->tframe);
     free(c->forces);
     free(c->last);
     free(c);

@@ -10,6 +10,8 @@
  * rules and words of spm_rt); evt axes + points on connect, evt axes when an axis changes, evt teach / audit.
  * Step 40: N06 Recipes — recipe_load (shared/recipe-sim.ts, the rules and words of spm_rt); the RECIPE tags in the
  * state frames; evt recipe on connect and after a load, evt audit.
+ * Step 42: N08 Trace — trace_start / trace_stop (shared/trace-sim.ts, the rules and words of spm_rt); binary trace
+ * frames every 20 ms, one sample per simulated 1 ms cycle, to onTrace.
  */
 import { makeSimProject } from './sim-project'
 import { PackMachine } from '@shared/packml-sim'
@@ -21,6 +23,7 @@ import { IoBook, isInputKind, type IoTag, type IoValue } from '@shared/io-sim'
 import { MotionBook, type MoTag } from '@shared/motion-sim'
 import { RecipeRuntime } from '@shared/recipe-sim'
 import { MemoryAlarmHistory, alarmRecorder } from '@shared/alarm-history'
+import { TraceSim } from '@shared/trace-sim'
 import type { RecipeTag } from '@shared/recipes'
 import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
@@ -43,6 +46,7 @@ export function installSimApi(): void {
   const statusCbs = new Set<Cb<RuntimeStatus>>()
   const stateCbs = new Set<Cb<RuntimeState>>()
   const eventCbs = new Set<Cb<RuntimeEvent>>()
+  const traceCbs = new Set<Cb<Uint8Array>>()
 
   // step 34: the downloaded program runs in the same simulated flow engine as the mock runtime
   let rt: RtFile | null = null
@@ -110,6 +114,27 @@ export function installSimApi(): void {
     DEMO_OVERVIEW.alarms.map((a) => ({ ...a, active: true }))
   )
 
+  // step 42: N08 — what the trace samples is what the last state frame had (the stand-in moves every 50 ms)
+  let lastValues: Record<string, unknown> = {}
+  const num = (v: unknown): number => (typeof v === 'boolean' ? (v ? 1 : 0) : typeof v === 'number' ? v : 0)
+  const trace = new TraceSim(
+    () => demoTags.tags,
+    () => rt?.flows.length ?? 0,
+    (sig) =>
+      sig.kind === 'step'
+        ? (runner?.pc[sig.flow] ?? 0)
+        : sig.kind === 'axis'
+          ? (motion.axis(sig.tag)?.pos ?? 0)
+          : sig.kind === 'tag'
+            ? num(lastValues[String(sig.tag)])
+            : 0
+  )
+  setInterval(() => {
+    if (status.link !== 'online' || runtime !== 'running') return
+    const f = trace.tick()
+    if (f) traceCbs.forEach((cb) => cb(f))
+  }, 20)
+
   // ---------------------------------------------------------------- the link, like bridge.ts
   let runtime: SimRuntime = 'running'
   let lastPong = Date.now()
@@ -156,6 +181,7 @@ export function installSimApi(): void {
       const was = runtime
       runtime = r
       if (r === 'stopped' && status.link === 'online') {
+        trace.command('trace_stop', {}) // the process is gone: so is its trace
         setStatus({ lastError: undefined })
         closed() // the socket closes with the process
       }
@@ -184,6 +210,7 @@ export function installSimApi(): void {
       }),
       pc: runner ? Object.fromEntries(runner.pc.map((p, i) => [String(i), p])) : {}
     }
+    lastValues = { ...lastValues, ...state.values }
     stateCbs.forEach((cb) => cb(state))
     if (tick % 20 === 0) {
       status.cycleMaxUs = 1000 + Math.round(Math.random() * 150)
@@ -197,6 +224,8 @@ export function installSimApi(): void {
     if (mr) return mr
     const rr = recipes.command(op, args, machine.status.state) // step 40 · N06
     if (rr) return rr
+    const tr = trace.command(op, args) // step 42 · N08
+    if (tr) return tr
     switch (op) {
       case 'start':
       case 'hold':
@@ -260,6 +289,16 @@ export function installSimApi(): void {
 
   const api: StudioApi = {
     alarms: history,
+    saveCsv: async (name, text) => {
+      // step 42: the browser has no save dialog of main — a download
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      a.click()
+      URL.revokeObjectURL(url)
+      return { ok: true, file: `(browser download) ${name}` }
+    },
     appInfo: async () => ({
       name: 'spm-studio',
       version: '0.1.0',
@@ -282,7 +321,8 @@ export function installSimApi(): void {
           cb(recipes.recipeEvt()) // step 40
         }, 0)
         return sub(eventCbs, cb, machineEvt())
-      }
+      },
+      onTrace: (cb) => sub(traceCbs, cb) // step 42
     },
     ...makeSimProject(command)
   }

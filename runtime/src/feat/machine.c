@@ -687,6 +687,46 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
         emit_res(m, c, 1, NULL, NULL);
         return;
     }
+    case OP_TRACE_START: { /* step 42 · N08: the channels were checked on the comm side; the flows are known here */
+        Trace *tr = m->trace;
+        if (!tr || !tr->ring) {
+            emit_res(m, c, 0, "BUSY", "this runtime has no trace buffer");
+            return;
+        }
+        uint16_t nf = m->prog ? m->prog->n_flows : 0;
+        for (uint8_t i = 0; i < c->nsig; i++)
+            if (c->sig[i].kind == TK_STEP && c->sig[i].ref >= nf) {
+                if (nf) snprintf(why, sizeof why, "no flow %u in the program (it has %u: 0 … %u)", c->sig[i].ref, nf, nf - 1u);
+                else snprintf(why, sizeof why, "no program in the runtime — no steps to trace");
+                emit_res(m, c, 0, "VALUE", why);
+                return;
+            }
+        tr->on = 0; /* a new trace: a new number, seq and time from 0 */
+        tr->gen++;
+        tr->seq = 0;
+        tr->t0 = now;
+        tr->n = c->nsig;
+        memcpy(tr->sig, c->sig, sizeof(TraceSig) * c->nsig);
+        tr->on = 1;
+        emit_log(m, "trace %u started: %u signal%s by %s", tr->gen, c->nsig, c->nsig == 1 ? "" : "s", c->user[0] ? c->user : "unknown user");
+        Ev e;
+        memset(&e, 0, sizeof e);
+        e.type = EV_RES;
+        e.client = c->client;
+        e.id = c->id;
+        e.ok = 1;
+        e.gen = tr->gen;
+        evr_push(m->out, &e);
+        return;
+    }
+    case OP_TRACE_STOP: {
+        if (m->trace && m->trace->on) {
+            m->trace->on = 0;
+            emit_log(m, "trace %u stopped after %u cycles", m->trace->gen, m->trace->seq);
+        }
+        emit_res(m, c, 1, NULL, NULL);
+        return;
+    }
     case OP_RECIPE_LOAD: { /* step 40 · N06: the values of a released recipe, all in this one cycle */
         Ev e;
         memset(&e, 0, sizeof e);

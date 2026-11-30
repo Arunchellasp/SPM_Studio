@@ -9,6 +9,7 @@
  *   step 38: also the card (evt hw) and the forces (evt forces / force) — N04 of a window loaded after connecting
  *   step 39: also the axes (evt axes) and the points (evt points / teach) — N05
  *   step 40: also the active recipe (evt recipe) — N06
+ * - step 42: binary frames are the trace (N08): handed on as they are, the screen decodes them (shared/trace.ts)
  * - every new connection starts clean (values, pc, replay) — it may be a different runtime — step 34
  */
 import { EventEmitter } from 'node:events'
@@ -26,6 +27,7 @@ export interface BridgeEvents {
   status: [RuntimeStatus]
   state: [RuntimeState]
   event: [RuntimeEvent]
+  trace: [Uint8Array]
 }
 
 export class RuntimeBridge extends EventEmitter<BridgeEvents> {
@@ -121,7 +123,12 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
       ws.send(JSON.stringify({ t: 'ping' }))
     })
     ws.on('message', (data, isBinary) => {
-      if (isBinary) return // trace stream: handled in a later phase (N08)
+      if (isBinary) {
+        // step 42: one trace frame (a Buffer, or its parts) — no parsing here, main only passes it on
+        const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)
+        this.emit('trace', new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+        return
+      }
       this.onFrame(data.toString())
     })
     ws.on('error', (e) => this.setStatus({ lastError: e.message }))

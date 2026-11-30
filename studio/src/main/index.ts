@@ -5,6 +5,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
 import { z } from 'zod'
+import { writeFile } from 'node:fs/promises'
 import { basename, join as joinPath } from 'node:path'
 import {
   IPC,
@@ -115,7 +116,9 @@ function trusted(e: Electron.IpcMainInvokeEvent): boolean {
 // a light shape check before the real one (Ajv + tags.schema.json in project/store.ts)
 const SaveArgs = z.object({ schema: z.string(), tags: z.array(z.object({ name: z.string(), kind: z.string() }).loose()) })
 const BuildArgs = z.object({ download: z.boolean() })
-const RecipeArgs = z.object({ schema: z.literal('spm.recipe/1'), id: z.string(), title: z.string(), versions: z.array(z.unknown()) }).loose()
+const RecipeArgs = z
+  .object({ schema: z.literal('spm.recipe/1'), id: z.string(), title: z.string(), versions: z.array(z.unknown()) })
+  .loose()
 const ProgramArgs = z.object({
   schema: z.literal('spm.program/1'),
   flows: z.array(z.object({ name: z.string(), nodes: z.array(z.unknown()), edges: z.array(z.unknown()) }).loose())
@@ -245,6 +248,26 @@ function registerIpc(): void {
       return { ok: false, errors: [`could not write ${file}: ${(err as Error).message}`] }
     }
   })
+  // step 42 · N08 Export CSV: the screen makes the text, main asks where and writes it (the screens never pass a path)
+  const CsvArgs = z.object({ name: z.string().regex(/^[\w.-]{1,80}$/), text: z.string().max(64 * 1024 * 1024) })
+  ipcMain.handle(IPC.saveCsv, async (e, payload: unknown): Promise<ProjectExportResult> => {
+    if (!trusted(e) || !win) return { ok: false, errors: ['DENIED'] }
+    const p = CsvArgs.safeParse(payload)
+    if (!p.success) return { ok: false, errors: ['BAD_REQUEST'] }
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Export CSV',
+      defaultPath: joinPath(projectDir ?? app.getPath('documents'), p.data.name),
+      filters: [{ name: 'CSV (comma separated)', extensions: ['csv'] }]
+    })
+    if (pick.canceled || !pick.filePath) return { ok: false, cancelled: true, errors: [] }
+    const file = /\.csv$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.csv'
+    try {
+      await writeFile(file, p.data.text, 'utf8')
+      return { ok: true, file }
+    } catch (err) {
+      return { ok: false, errors: [`could not write ${file}: ${(err as Error).message}`] }
+    }
+  })
   ipcMain.handle(IPC.projectImport, async (e): Promise<ProjectImportResult> => {
     if (!trusted(e) || !win) return { ok: false, errors: ['DENIED'] }
     const pick = await dialog.showOpenDialog(win, {
@@ -266,6 +289,7 @@ function registerIpc(): void {
   bridge.on('status', (s) => sendTo(win, IPC.runtimeStatus, s))
   bridge.on('state', (s) => sendTo(win, IPC.runtimeState, s))
   bridge.on('event', (ev) => sendTo(win, IPC.runtimeEvent, ev))
+  bridge.on('trace', (f) => sendTo(win, IPC.runtimeTrace, f)) // step 42 · N08
 }
 
 // ---------------------------------------------------------------- lifecycle

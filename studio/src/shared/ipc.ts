@@ -8,11 +8,13 @@ export const IPC = {
   runtimeStatus: 'runtime:status', // main → renderer (push)
   runtimeState: 'runtime:state', // main → renderer (push)
   runtimeEvent: 'runtime:event', // main → renderer (push)
+  runtimeTrace: 'runtime:trace', // main → renderer (push): step 42, the binary trace frames as they come
   runtimeCommand: 'runtime:command', // renderer → main (invoke)
   projectOpen: 'project:open', // renderer → main (invoke): folder dialog, read + check tags.json
   projectSave: 'project:save', // renderer → main (invoke): check + write tags.json of the open project
   menuCommand: 'menu:command', // main → renderer (push): File menu item clicked
   projectExport: 'project:export', // renderer → main (invoke): save dialog, write .xlsx / .csv (step 22)
+  saveCsv: 'file:save-csv', // renderer → main (invoke): step 42, save dialog, write a CSV the screen made (N08 Export CSV)
   projectImport: 'project:import', // renderer → main (invoke): open dialog, read .xlsx / .csv → tags (step 22)
   projectSaveProgram: 'project:save-program', // renderer → main (invoke): check + write program.json (step 27)
   projectBuild: 'project:build', // renderer → main (invoke): compile the saved program → program.rt.json, optionally download (step 34)
@@ -127,6 +129,8 @@ export interface StudioApi {
     onStatus(cb: (s: RuntimeStatus) => void): () => void
     onState(cb: (s: RuntimeState) => void): () => void
     onEvent(cb: (e: RuntimeEvent) => void): () => void
+    /** step 42 · N08: the binary trace frames of spm_rt (shared/trace.ts decodeTraceFrame) */
+    onTrace(cb: (frame: Uint8Array) => void): () => void
   }
   project: {
     /** main shows the folder dialog; the screens never pass a path */
@@ -147,6 +151,8 @@ export interface StudioApi {
     /** step 40: writes recipes/<id>.json of the open project (schema + the values against tags.json) */
     saveRecipe(recipe: import('./recipes').RecipeFile): Promise<ProjectSaveResult>
   }
+  /** step 42: Export CSV — main asks where (save dialog, the project folder first) and writes the text */
+  saveCsv(name: string, text: string): Promise<ProjectExportResult>
   /** step 41: the alarm history (SQLite in main, memory in the browser simulator) */
   alarms: import('./alarm-history').AlarmHistoryApi
   /** File menu (Ctrl+O, Ctrl+S) */

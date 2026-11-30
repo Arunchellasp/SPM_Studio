@@ -22,6 +22,7 @@ export type Action =
   | 'recipe:load'
   | 'alarm:shelve'
   | 'alarm:flood'
+  | 'trace'
   | 'mode:Auto'
   | 'mode:Manual'
   | 'mode:Maintenance'
@@ -42,6 +43,7 @@ const MAY: Record<Action, readonly Role[]> = {
   'recipe:load': ['Operator', 'Technician', 'Engineer'], // step 40: a released recipe is an operator's choice (changeover)
   'alarm:shelve': ['Technician', 'Engineer'], // step 41 · N07: shelving hides an alarm for a while — always time-limited
   'alarm:flood': ['Engineer'], // step 41: the SimCard flood test (a test, not an operator's tool)
+  trace: ['Operator', 'Technician', 'Engineer'], // step 42 · N08: recording changes nothing in the machine; a Viewer only looks
   'mode:Auto': ['Technician', 'Engineer'],
   'mode:Manual': ['Technician', 'Engineer'],
   'mode:Maintenance': ['Engineer']

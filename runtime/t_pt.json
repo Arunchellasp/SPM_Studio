@@ -1,0 +1,1 @@
+{"schema":"spm.tags/1","tags":[{"name":"R","kind":"REG","dtype":"INT"},{"name":"P","kind":"POINT","dtype":"REAL","axes":["R"],"values":[1]}]}

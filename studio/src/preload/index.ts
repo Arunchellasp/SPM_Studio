@@ -17,7 +17,8 @@ const api: StudioApi = {
     command: (op, args) => ipcRenderer.invoke(IPC.runtimeCommand, { op, args }),
     onStatus: (cb) => subscribe(IPC.runtimeStatus, cb),
     onState: (cb) => subscribe(IPC.runtimeState, cb),
-    onEvent: (cb) => subscribe(IPC.runtimeEvent, cb)
+    onEvent: (cb) => subscribe(IPC.runtimeEvent, cb),
+    onTrace: (cb) => subscribe(IPC.runtimeTrace, cb)
   },
   project: {
     open: () => ipcRenderer.invoke(IPC.projectOpen),
@@ -28,6 +29,7 @@ const api: StudioApi = {
     build: (download) => ipcRenderer.invoke(IPC.projectBuild, { download }),
     saveRecipe: (recipe) => ipcRenderer.invoke(IPC.projectSaveRecipe, recipe)
   },
+  saveCsv: (name, text) => ipcRenderer.invoke(IPC.saveCsv, { name, text }),
   alarms: {
     list: (q) => ipcRenderer.invoke(IPC.alarmHistory, q),
     top: (days) => ipcRenderer.invoke(IPC.alarmTop, { days })

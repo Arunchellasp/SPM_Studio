@@ -10,4 +10,5 @@
 #include "feat/feat_inc.c"
 #include "feat/machine.c"
 #include "feat/motion.c"
+#include "feat/trace.c"
 #include "feat/comm.c"

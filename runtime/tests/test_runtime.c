@@ -255,6 +255,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_motion.c"
 #include "test_recipe.c"
 #include "test_alarm.c"
+#include "test_trace.c"
 
 int main(void)
 {
@@ -309,5 +310,10 @@ int main(void)
     RUN_TEST(test_U41_3_shelving_ends_by_itself);
     RUN_TEST(test_U41_4_flood_test_simcard_only_one_first_out_conditions_go_after_60_s);
     RUN_TEST(test_U41_5_link_shelve_decode_evt_shelve_until_list_on_connect);
+    RUN_TEST(test_U42_1_what_can_be_traced);
+    RUN_TEST(test_U42_2_every_cycle_one_sample_values_step_cycle_time);
+    RUN_TEST(test_U42_3_full_ring_drops_counted_gap_visible_binary_frame);
+    RUN_TEST(test_U42_4_trace_start_numbers_restarts_refuses_a_missing_flow_stop_stops);
+    RUN_TEST(test_U42_5_link_decode_res_gen_binary_frames_stop_on_last_close);
     return UNITY_END();
 }

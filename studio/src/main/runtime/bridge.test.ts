@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import type { AddressInfo } from 'node:net'
 import { RuntimeBridge } from './bridge'
 import type { RuntimeState, RuntimeStatus } from '@shared/ipc'
+import { decodeTraceFrame, encodeTraceFrame } from '@shared/trace'
 
 let server: WebSocketServer | null = null
 let bridge: RuntimeBridge | null = null
@@ -122,7 +123,13 @@ describe('RuntimeBridge', () => {
     await fourth
     expect(bridge.getReplay()).toEqual([
       { t: 'evt', ts: 1, ev: 'machine', state: 'ABORTED', mode: 'Auto' },
-      { ev: 'alarms', ts: 1, list: [{ code: 'W0310', text: 'Glue level low', priority: 3, time: '13:00:00', acked: false, active: true, first_out: true, since: 1 }] } // step 41: + first_out, since
+      {
+        ev: 'alarms',
+        ts: 1,
+        list: [
+          { code: 'W0310', text: 'Glue level low', priority: 3, time: '13:00:00', acked: false, active: true, first_out: true, since: 1 }
+        ]
+      } // step 41: + first_out, since
     ])
   })
 
@@ -163,7 +170,13 @@ describe('RuntimeBridge', () => {
       server.on('connection', (ws: WebSocket) => {
         const evt = (e: object): void => ws.send(JSON.stringify({ t: 'evt', ts: 1, ...e }))
         evt({ ev: 'axes', list: [{ tag: 3, name: 'AX_S1_X', state: 'Standstill', pos: 0 }] })
-        evt({ ev: 'points', list: [{ tag: 20, name: 'P_A', values: { AX_S1_X: 1 }, by: null }, { tag: 21, name: 'P_B', values: { AX_S1_X: 2 }, by: null }] })
+        evt({
+          ev: 'points',
+          list: [
+            { tag: 20, name: 'P_A', values: { AX_S1_X: 1 }, by: null },
+            { tag: 21, name: 'P_B', values: { AX_S1_X: 2 }, by: null }
+          ]
+        })
         evt({ ev: 'axes', list: [{ tag: 3, name: 'AX_S1_X', state: 'ContinuousMotion', pos: 4.5 }] })
         evt({ ev: 'teach', point: { tag: 21, name: 'P_B', values: { AX_S1_X: 4.5 }, by: 'A' } })
         ws.on('message', (raw) => JSON.parse(raw.toString()).t === 'ping' && ws.send(JSON.stringify({ t: 'pong' })))
@@ -238,4 +251,31 @@ describe('RuntimeBridge', () => {
     expect([bridge.getState().values, bridge.getState().pc]).toEqual([{}, {}]) // exact: toMatchObject({}) would match anything
     expect(bridge.getReplay()).toEqual([])
   }, 10000)
+})
+
+describe('RuntimeBridge · step 42', () => {
+  it('U-42.12 a binary frame is the trace: handed on as bytes, untouched; text frames still work beside it', async () => {
+    const bytes = encodeTraceFrame(3, 1, 0, [
+      { seq: 0, t: 1000, v: [1] },
+      { seq: 1, t: 2000, v: [0] }
+    ])
+    const url = await new Promise<string>((resolve) => {
+      server = new WebSocketServer({ host: '127.0.0.1', port: 0 }, () =>
+        resolve(`ws://127.0.0.1:${(server!.address() as AddressInfo).port}`)
+      )
+      server.on('connection', (ws: WebSocket) => {
+        ws.send(bytes, { binary: true })
+        ws.send(JSON.stringify({ t: 'state', seq: 1, v: { '9': true }, pc: {} }))
+      })
+    })
+    bridge = new RuntimeBridge(url)
+    const got = waitFor<Uint8Array>((res) => bridge!.on('trace', res))
+    const state = waitFor<RuntimeState>((res) => bridge!.on('state', res))
+    bridge.start()
+    const f = await got
+    expect([...f]).toEqual([...bytes])
+    const d = decodeTraceFrame(f)
+    expect('frame' in d && [d.frame.gen, [...d.frame.seq], [...d.frame.v[0]!]]).toEqual([3, [0, 1], [1, 0]])
+    expect((await state).values['9']).toBe(true)
+  })
 })

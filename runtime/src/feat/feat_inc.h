@@ -100,7 +100,15 @@ typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_D
                OP_JOG, OP_HALT, OP_HOME, OP_POWER, OP_AXIS_RESET, OP_MOVE, OP_MOVE_POINT, OP_TEACH, /* step 39 · N05 Motion */
                OP_RECIPE_LOAD, /* step 40 · N06 Recipes */
                OP_SHELVE, OP_UNSHELVE, OP_ALARM_FLOOD, /* step 41 · N07 Alarms */
+               OP_TRACE_START, OP_TRACE_STOP, /* step 42 · N08 Trace */
                OP_COUNT } CmdOp;
+/* step 42 · N08 Trace: what one trace channel samples every cycle */
+#define TRACE_SIG 8
+typedef enum TraceKind { TK_TAG, TK_AXIS, TK_STEP, TK_CYCLE } TraceKind;
+typedef struct TraceSig {
+    uint8_t kind; /* TraceKind */
+    uint16_t ref; /* TK_TAG: tag id · TK_AXIS: tag id (the card axis is its io) · TK_STEP: flow number · TK_CYCLE: – */
+} TraceSig;
 /* step 40 · N06: a recipe to load — checked against tags.json on the comm side (names, kind, type, min / max),
  * applied in one RT cycle (only when the program is not running), handed back with the values it replaced */
 #define RECIPE_PARAMS 64
@@ -130,6 +138,8 @@ typedef struct Cmd {
     int8_t dir;     /* jog: -1 or +1 */
     Prog *prog; /* download: checked and built on the comm side; the RT cycle only swaps the pointer */
     RecipeSet *rs; /* step 40 · recipe_load: built on the comm side; the RT cycle writes the values and hands it back */
+    TraceSig sig[TRACE_SIG]; /* step 42 · trace_start: the channels, checked on the comm side (trace_check) */
+    uint8_t nsig;
 } Cmd;
 #define CMDQ_N 256
 typedef struct CmdQueue {
@@ -163,6 +173,7 @@ typedef struct Ev {
     double val, was;  /* EV_FORCE: the new value (force, simulate), the value before */
     uint8_t pn;       /* step 39 · EV_TEACH: tag = the point, by = who, pv = the taught values, pw = the values before */
     float pv[POINT_AXES], pw[POINT_AXES];
+    uint32_t gen;     /* step 42 · EV_RES of trace_start: the trace's number (in every binary frame of it) */
 } Ev;
 #define EVR_N 4096
 typedef struct EvRing {
@@ -242,6 +253,7 @@ typedef struct Machine {
     uint8_t demo;                                  /* SimCard alarm demo (config sim.demo_alarms) */
     uint64_t t_w0310, t_w0310_clear, t_e1202; /* demo timers, µs; 0 = off */
     uint64_t t_flood_clear; uint8_t n_flood;  /* step 41: the SimCard flood test — its alarms clear after 60 s */
+    struct Trace *trace;                      /* step 42: the trace the RT cycle samples (NULL = none) */
 } Machine;
 void machine_init(Machine *m, EvRing *out, int demo);
 void machine_bind(Machine *m, TagDB *db, Card *card); /* step 37: the flows' tags and card */
@@ -256,6 +268,37 @@ AxisRt *motion_axis(Machine *m, int tag);           /* the axis of an AXIS tag, 
 int motion_cmd(Machine *m, const Cmd *c, uint64_t now_us); /* jog … teach: 1 = handled (answer sent) */
 void motion_tick(Machine *m, uint64_t now_us);      /* RT: the PLCopen state of each axis, the jog deadman, homing done */
 void motion_publish(const Machine *m, ValueTriple *t); /* RT: the axes into the buffer vtri_publish hands over next */
+
+/* ================================================================ step 42 · N08 Trace (trace.c)
+ * The RT cycle samples up to 8 signals every cycle into a ring (one producer: RT, one consumer: the pump); the pump sends
+ * them as binary WebSocket frames (Software implementation › 'trace': [seq u32][t u32][n × f32] per cycle), batched.
+ * A sample that finds the ring full is counted in 'dropped' — its seq is used anyway, so the studio sees the gap. */
+#define TRACE_RING 8192      /* samples between the RT cycle and the pump: 8 s at 1 kHz */
+#define TRACE_FRAME_MAX 500  /* samples per binary frame */
+#define TRACE_HDR 16         /* "TR", version 1, n · gen u32 · count u32 · dropped u32 (little-endian) */
+typedef struct TraceSample {
+    uint32_t gen, seq, t; /* t: µs since trace_start */
+    uint8_t n;
+    float v[TRACE_SIG];
+} TraceSample;
+typedef struct TraceRing {
+    TraceSample s[TRACE_RING];
+    volatile uint32_t head, tail;
+    volatile uint32_t dropped;
+} TraceRing;
+typedef struct Trace { /* the RT side */
+    TraceRing *ring;
+    uint8_t on, n;
+    uint32_t gen, seq;
+    uint64_t t0;
+    TraceSig sig[TRACE_SIG];
+} Trace;
+/* comm side, before the queue: tags exist and have one value; 0, or err / why say what is refused */
+int trace_check(Cmd *c, const TagDB *db, char err[12], char why[200]);
+void trace_sample(Machine *m, uint64_t now_us, uint32_t dt_us); /* RT, every cycle after the outputs */
+int trace_pop(TraceRing *r, TraceSample *s);                    /* pump; 0 = got one */
+/* one binary frame of count samples (same gen and n): its size, or 0 if cap is too small */
+size_t trace_frame(const TraceSample *s, uint32_t count, uint32_t dropped, uint8_t *out, size_t cap);
 
 /* ================================================================ step 36 · messages (schemas/message.schema.json) */
 typedef enum MsgKind { MSG_IGNORE, MSG_PING, MSG_CMD, MSG_BAD_CMD } MsgKind;
@@ -344,6 +387,7 @@ typedef struct CommConf {
     const char *audit_path; /* logs/audit.log: every force, unforce and simulate, one JSON line each */
     PointBook *points;      /* step 39: taught points (the comm side owns it after start) */
     RecipeActive *recipe;   /* step 40: the loaded recipe (the comm side owns it after start) */
+    TraceRing *trace;       /* step 42: samples to send as binary frames (NULL = no trace) */
 } CommConf;
 Comm *comm_start(const CommConf *c, Err *e); /* listens on 127.0.0.1:port */
 void comm_pump(Comm *c);                     /* main thread, every few ms: events out, state frames at 20 Hz */

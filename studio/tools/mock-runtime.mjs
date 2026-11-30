@@ -21,6 +21,8 @@
  *   step 40: N06 Recipes (src/shared/recipe-sim.ts) — cmd recipe_load; the RECIPE tags in the state frames; evt recipe
  *   on connect and after a load, evt audit. The loaded recipe lives as long as the mock runs (spm_rt: recipe_active.json).
  *   step 41: N07 Alarms — cmd shelve / unshelve / alarm_flood; evt alarm shelve / unshelve (shelves end by themselves).
+ *   step 42: N08 Trace (src/shared/trace-sim.ts) — cmd trace_start / trace_stop; binary trace frames every 20 ms,
+ *   one sample per simulated 1 ms cycle; the trace stops when the last studio goes (as spm_rt).
  *
  *   npm run mock-runtime          (on the PC: start-mock-runtime.cmd)
  */
@@ -40,6 +42,7 @@ const { verifyRt } = await jiti.import(resolve(here, '../src/shared/compile.ts')
 const { IoBook, isInputKind } = await jiti.import(resolve(here, '../src/shared/io-sim.ts'))
 const { MotionBook } = await jiti.import(resolve(here, '../src/shared/motion-sim.ts'))
 const { RecipeRuntime } = await jiti.import(resolve(here, '../src/shared/recipe-sim.ts'))
+const { TraceSim } = await jiti.import(resolve(here, '../src/shared/trace-sim.ts'))
 
 const PORT = Number(process.env.SPM_RUNTIME_PORT ?? 7600)
 const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT })
@@ -94,6 +97,24 @@ const vals = () =>
     ...(runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
   })
 
+// step 42: the trace samples what the last state frame had
+let lastVals = {}
+const num = (v) => (typeof v === 'boolean' ? (v ? 1 : 0) : typeof v === 'number' ? v : 0)
+const trace = new TraceSim(
+  () => ioTags,
+  () => (rt ? rt.flows.length : 0),
+  (sig) =>
+    sig.kind === 'step'
+      ? (runner?.pc[sig.flow] ?? 0)
+      : sig.kind === 'axis'
+        ? (motion.axis(sig.tag)?.pos ?? 0)
+        : num(lastVals[String(sig.tag)])
+)
+setInterval(() => {
+  const f = trace.tick()
+  if (f) wss.clients.forEach((ws) => ws.readyState === 1 && ws.send(f, { binary: true }))
+}, 20)
+
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg))
 const broadcast = (msg) => wss.clients.forEach((ws) => send(ws, msg))
 const machineEvt = (s) => ({ t: 'evt', ev: 'machine', ts: Date.now(), state: s.state, mode: s.mode, prog: rt ? rt.crc : null })
@@ -140,6 +161,9 @@ wss.on('connection', (ws) => {
   send(ws, { t: 'evt', ...motion.pointsEvt() })
   send(ws, { t: 'evt', ...recipes.recipeEvt() }) // step 40
 
+  ws.on('close', () => {
+    if (!wss.clients.size) trace.command('trace_stop', {}) // step 42: nobody to send it to
+  })
   ws.on('message', (raw) => {
     let m
     try {
@@ -154,6 +178,11 @@ wss.on('connection', (ws) => {
     if (mr) return reply(ws, m.id, mr)
     const rr = recipes.command(m.op, m, machine.status.state) // step 40 · N06
     if (rr) return reply(ws, m.id, rr)
+    const tr = trace.command(m.op, m) // step 42 · N08
+    if (tr) {
+      if (m.op === 'trace_start' && tr.ok) console.log(`trace ${tr.gen} started by ${m.user ?? 'unknown user'}`)
+      return reply(ws, m.id, tr)
+    }
     switch (m.op) {
       case 'start':
       case 'hold':
@@ -226,7 +255,9 @@ setInterval(() => {
   if (machine.running && runner) runner.tick(50)
   motion.tick(50) // step 39
   alarms.tick() // step 41
-  broadcast({ t: 'state', seq: ++seq, v: vals(), pc: pcs() })
+  const v = vals()
+  lastVals = { ...lastVals, ...v }
+  broadcast({ t: 'state', seq: ++seq, v, pc: pcs() })
 }, 50)
 
 console.log(`mock runtime listening on ws://127.0.0.1:${PORT}`)

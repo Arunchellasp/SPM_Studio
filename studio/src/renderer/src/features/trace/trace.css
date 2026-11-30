@@ -1,0 +1,140 @@
+/* N08 Trace › Scope (Improved design › N08: signals 328 px wide on the left, the scope fills the rest) */
+.n08 {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.n08-empty {
+  grid-column: 1 / -1;
+  max-width: 520px;
+}
+.n08-side,
+.n08-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.n08-sigs {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 38vh;
+  overflow: auto;
+}
+.n08-sigs label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.n08-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid var(--border, #c8ced6);
+  flex: none;
+}
+.n08-signame {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.n08-unit {
+  color: var(--text-3, #7a8591);
+  font-size: 12px;
+}
+.n08-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.n08-acts {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+.n08-why {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-3, #7a8591);
+}
+.n08-rec {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  gap: 8px;
+}
+.n08-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 14px;
+}
+.n08-state {
+  font-weight: 600;
+}
+.n08-armed {
+  color: #d3312b;
+}
+.n08-recording {
+  color: #2563a6;
+}
+.n08-gaps {
+  color: #d3312b;
+  font-weight: 600;
+}
+.n08-scope {
+  position: relative;
+  flex: 1;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+}
+.n08-plots {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.n08-lane {
+  position: relative;
+}
+.n08-lane-name {
+  position: absolute;
+  left: 70px;
+  top: 2px;
+  z-index: 2;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.n08-trigtag {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #d3312b;
+  font-size: 12px;
+  z-index: 3;
+}
+.n08-steps h3 {
+  font-size: 14px;
+  margin: 8px 0;
+}
+.n08-top {
+  display: inline-block;
+  padding: 2px 10px;
+  background: #fbefc7;
+  color: #222;
+  border-radius: 3px;
+}
+.n08-note {
+  color: var(--text-3, #7a8591);
+}
