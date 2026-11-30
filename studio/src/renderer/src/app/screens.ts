@@ -11,6 +11,7 @@ import { OverviewScreen } from '../features/overview/overview-screen.view'
 import { TagsScreen } from '../features/tags/tags-screen.view'
 import { SequenceScreen } from '../features/sequence/sequence-screen.view'
 import { AlarmsScreen } from '../features/alarms/alarms-screen.view'
+import { MotionScreen } from '../features/motion/motion-screen.view'
 import { IoScreen } from '../features/io/io-screen.view'
 
 export interface ScreenDef {
@@ -67,7 +68,8 @@ export const ALL_SCREENS: ScreenDef[] = [
     icon: 'motion',
     label: 'Motion',
     title: 'Motion › Axes, jog, teach',
-    purpose: 'Axes, jog and point teaching in one place'
+    purpose: 'Axes, jog and point teaching in one place',
+    view: MotionScreen // step 39: PLCopen axis states, hold-to-run jog, home, move, teach with who / when / Δ
   },
   {
     id: 'recipes',

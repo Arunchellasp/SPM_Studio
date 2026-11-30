@@ -7,6 +7,7 @@ import { create } from 'zustand'
 import type { RuntimeEvent, RuntimeState, RuntimeStatus } from '@shared/ipc'
 import { MODES, type MachineStatus, type PackMode, type PackState, ACTING, WAIT_STATES } from '@shared/packml'
 import type { AuditEntry, ForceEntry } from '@shared/io-sim'
+import type { AxisView, PointView } from '@shared/motion-sim'
 
 const MAX_EVENTS = 200
 const MAX_AUDIT = 200
@@ -29,6 +30,9 @@ interface LiveStore {
   audit: AuditEntry[]
   /** step 38: when each value last changed (studio clock, ms), by tag id — N04's 'Last change' */
   changed: Record<string, number>
+  /** step 39 · N05: the axes (evt axes) and the taught points by tag id (evt points / teach) */
+  axes: AxisView[]
+  points: Record<number, PointView>
 }
 
 export const useLive = create<LiveStore>(() => ({
@@ -39,7 +43,9 @@ export const useLive = create<LiveStore>(() => ({
   hw: null,
   forces: {},
   audit: [],
-  changed: {}
+  changed: {},
+  axes: [],
+  points: {}
 }))
 
 let connected = false
@@ -51,7 +57,7 @@ export function connectLiveStore(): void {
   window.spm.runtime.onStatus((status) => useLive.setState({ status }))
   window.spm.runtime.onState((state) => useLive.setState((s) => ({ state, changed: changedAt(s.state.values, state.values, s.changed, Date.now()) })))
   window.spm.runtime.onEvent((e) =>
-    useLive.setState((s) => ({ events: [e, ...s.events].slice(0, MAX_EVENTS), machine: machineFrom(e) ?? s.machine, ...ioFrom(e, s) }))
+    useLive.setState((s) => ({ events: [e, ...s.events].slice(0, MAX_EVENTS), machine: machineFrom(e) ?? s.machine, ...ioFrom(e, s), ...motionFrom(e, s) }))
   )
 }
 
@@ -91,6 +97,24 @@ export function ioFrom(e: RuntimeEvent, s: Pick<LiveStore, 'forces' | 'audit'>):
     case 'audit': {
       const { ev: _ev, ts: _ts, t: _t, ...line } = e
       return { audit: [line as unknown as AuditEntry, ...s.audit].slice(0, MAX_AUDIT) }
+    }
+    default:
+      return {}
+  }
+}
+
+/** step 39: evt axes / points / teach → the N05 slices of the store (nothing for other events) */
+export function motionFrom(e: RuntimeEvent, s: Pick<LiveStore, 'points'>): Partial<LiveStore> {
+  switch (e.ev) {
+    case 'axes':
+      return Array.isArray(e.list) ? { axes: e.list as AxisView[] } : {}
+    case 'points': {
+      const list = Array.isArray(e.list) ? (e.list as PointView[]) : []
+      return { points: Object.fromEntries(list.map((p) => [p.tag, p])) }
+    }
+    case 'teach': {
+      const p = e.point as PointView | undefined
+      return p && Number.isInteger(p.tag) ? { points: { ...s.points, [p.tag]: p } } : {}
     }
     default:
       return {}

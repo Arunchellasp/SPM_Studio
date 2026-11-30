@@ -15,6 +15,8 @@ export type Action =
   | 'download'
   | 'force'
   | 'simulate'
+  | 'jog'
+  | 'teach'
   | 'mode:Auto'
   | 'mode:Manual'
   | 'mode:Maintenance'
@@ -28,6 +30,8 @@ const MAY: Record<Action, readonly Role[]> = {
   download: ['Technician', 'Engineer'], // step 34: changes what the machine does — not an operator's job // step 33: acknowledging is an operator's job; a Viewer only looks
   force: ['Technician', 'Engineer'], // step 38: overrides a real signal — and only in Maintenance (the runtime checks that)
   simulate: ['Technician', 'Engineer'], // step 38: a simulated sensor on the simulated card
+  jog: ['Technician', 'Engineer'], // step 39 · N05: jog, home, move, enable — and only in Manual (the runtime checks that)
+  teach: ['Technician', 'Engineer'], // step 39: changes where the machine goes — audited with who and when
   'mode:Auto': ['Technician', 'Engineer'],
   'mode:Manual': ['Technician', 'Engineer'],
   'mode:Maintenance': ['Engineer']

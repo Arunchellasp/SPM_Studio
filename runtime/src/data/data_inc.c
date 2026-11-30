@@ -198,6 +198,12 @@ static int load_tag(const cJSON *j, Tag *t, uint16_t id, Arena *a, const char *f
         t->axis->soft_min = cJSON_IsNumber(lo) ? (float)lo->valuedouble : 0.0f;
         t->axis->soft_max = cJSON_IsNumber(hi) ? (float)hi->valuedouble : 0.0f;
         if (t->axis->soft_min > t->axis->soft_max) return err_set(e, 2, "%s: axis \"%s\": soft_min > soft_max", file, nm);
+        const cJSON *ho = cJSON_GetObjectItemCaseSensitive(j, "home"); /* step 39: the schema's words */
+        if (ho && !cJSON_IsString(ho)) return err_set(e, 2, "%s: axis \"%s\": \"home\" is neg_limit, pos_limit, index or none", file, nm);
+        if (ho && str_eq(ho->valuestring, "neg_limit")) t->axis->home = AH_NEG_LIMIT;
+        else if (ho && str_eq(ho->valuestring, "pos_limit")) t->axis->home = AH_POS_LIMIT;
+        else if (ho && str_eq(ho->valuestring, "index")) t->axis->home = AH_INDEX;
+        else if (ho && !str_eq(ho->valuestring, "none")) return err_set(e, 2, "%s: axis \"%s\": \"home\" is neg_limit, pos_limit, index or none", file, nm);
     }
     if (k == K_POINT) { /* step 37: the position of each axis; the axis names are resolved in pass 2 */
         const cJSON *ax = cJSON_GetObjectItemCaseSensitive(j, "axes"), *vals = cJSON_GetObjectItemCaseSensitive(j, "values");
@@ -212,6 +218,9 @@ static int load_tag(const cJSON *j, Tag *t, uint16_t id, Arena *a, const char *f
             t->point->val[q] = (float)v->valuedouble;
         }
         t->point->n = (uint8_t)n;
+        const cJSON *te = cJSON_GetObjectItemCaseSensitive(j, "teach"); /* step 39 */
+        if (te && !cJSON_IsBool(te)) return err_set(e, 2, "%s: point \"%s\": \"teach\" must be true or false", file, nm);
+        t->point->teach = (uint8_t)(!te || cJSON_IsTrue(te));
     }
     if (k == K_ALARM) { /* step 37: raised by a WAIT_DI timeout */
         if (!(t->alarm = (AlarmTagDef *)arena_push(a, sizeof(AlarmTagDef)))) return err_set(e, 2, "load arena full");

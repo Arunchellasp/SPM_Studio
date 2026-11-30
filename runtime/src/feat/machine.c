@@ -199,6 +199,11 @@ void vtri_publish(ValueTriple *t, const TagDB *db, const uint16_t *pc, uint8_t n
     for (uint8_t i = 0; i < nf; i++) t->pc[t->back][i] = pc[i];
     t->back = os_atomic_xchg(&t->mid, t->back | VT_FRESH) & 3u;
 }
+const AxisView *vtri_axes(const ValueTriple *t, uint8_t *n)
+{
+    *n = t->nax[t->front];
+    return t->ax[t->front];
+}
 const uint16_t *vtri_pcs(const ValueTriple *t, uint8_t *nf)
 {
     *nf = t->nf[t->front];
@@ -341,6 +346,9 @@ static void flows_halt(Machine *m, int safe_outputs) /* Stop, Abort (safe output
             if (m->db->t[i].kind == K_DO) m->db->t[i].v.i = 0; /* safe state of every DO: off */
 }
 
+static void motion_halt_manual(Machine *m, const char *why); /* step 39 (motion.c) */
+static void motion_abort(Machine *m);
+
 /* every state change: the event, then what the mock runtime does on that state (alarm demo timers, E1202 clear) */
 static void set_state(Machine *m, PackState s, uint64_t now)
 {
@@ -357,6 +365,8 @@ static void set_state(Machine *m, PackState s, uint64_t now)
     if (s == PS_RESETTING) flows_fresh(m, now);
     if (s == PS_HOLDING) flows_halt(m, 0);
     if (s == PS_ABORTING && was != s) unforce_all(m, "runtime", "abort"); /* step 38: an abort leaves nothing forced */
+    if (s == PS_ABORTING && was != s) motion_abort(m);                     /* step 39: a moving axis goes to ErrorStop */
+    if (s == PS_STARTING) motion_halt_manual(m, "Start");                  /* the program takes the axes */
     if ((s == PS_STOPPING || s == PS_ABORTING) && was != s) {
         flows_halt(m, 1);
         if (m->prog) /* "stop is instant": the flows run no further step after this cycle's command */
@@ -413,10 +423,19 @@ static StepRes h_move_abs(Machine *m, FlowInst *f, const Step *s, uint64_t now, 
     (void)now;
     const Tag *ax = &m->db->t[s->axis];
     if (!f->entered) {
+        const AxisRt *r = motion_axis(m, s->axis); /* step 39: a disabled axis or one in ErrorStop does not move */
+        if (r && (r->state == AX_DISABLED || r->state == AX_ERRORSTOP)) {
+            snprintf(why, cap, "%s is %s%s%s", ax->name, AX_STATE_NAMES[r->state], r->err[0] ? " — " : "", r->err);
+            return R_ERR;
+        }
+        const PointDef *pd = m->db->t[s->point].point; /* step 39: the point as taught now, not as downloaded */
+        double target = (double)s->target;
+        for (uint8_t q = 0; q < pd->n; q++)
+            if (pd->axis[q] == s->axis) target = (double)pd->val[q];
         f->entered = 1;
         double vel = (double)ax->axis->vmax * s->spd / 100.0;
-        if (m->card->vt->move_abs(m->card, ax->io, (double)s->target, vel)) {
-            snprintf(why, cap, "the card refused the move of %s to %g at %g", ax->name, (double)s->target, vel);
+        if (m->card->vt->move_abs(m->card, ax->io, target, vel)) {
+            snprintf(why, cap, "the card refused the move of %s to %g at %g", ax->name, target, vel);
             return R_ERR;
         }
         return R_BUSY;
@@ -442,6 +461,14 @@ void machine_bind(Machine *m, TagDB *db, Card *card)
 {
     m->db = db;
     m->card = card;
+    m->n_ax = 0; /* step 39: the axes the machine follows — enabled, not homed, at standstill */
+    for (uint16_t i = 0; db && i < db->n && m->n_ax < AXV_MAX; i++)
+        if (db->t[i].kind == K_AXIS && db->t[i].io >= 0) {
+            AxisRt *a = &m->ax[m->n_ax++];
+            memset(a, 0, sizeof *a);
+            a->tag = i;
+            a->state = AX_STANDSTILL;
+        }
 }
 
 void machine_start_program(Machine *m, Prog *p, uint64_t now)
@@ -529,6 +556,7 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
             return;
         }
         if (m->mode == PM_MAINTENANCE && c->mode != PM_MAINTENANCE) unforce_all(m, c->user, "leaving Maintenance"); /* step 38 */
+        if (m->mode == PM_MANUAL && c->mode != PM_MANUAL) motion_halt_manual(m, "leaving Manual");                  /* step 39 */
         m->mode = (PackMode)c->mode;
         emit_machine(m);
         if (m->state == PS_STOPPED) alarm_clear_if(m, "E1202");
@@ -655,6 +683,7 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
         emit_res(m, c, 1, NULL, NULL);
         return;
     default:
+        if (motion_cmd(m, c, now)) return; /* step 39 · N05: jog, halt, home, power, reset, move, teach */
         emit_res(m, c, 0, "UNKNOWN_OP", "op not supported");
         return;
     }
@@ -663,6 +692,7 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
 void machine_tick(Machine *m, uint64_t now)
 {
     if (m->acting_until && now >= m->acting_until) set_state(m, pack_settle(m->state), now);
+    if (m->card && m->db) motion_tick(m, now); /* step 39: axis states, jog deadman, homing done */
     if (m->t_w0310 && now >= m->t_w0310) {
         m->t_w0310 = 0;
         if (!alarm_has(&m->alarms, "W0310")) {

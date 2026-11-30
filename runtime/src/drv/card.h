@@ -38,6 +38,7 @@ typedef struct CardVt {
     void (*axes_update)(Card *c, uint32_t dt_us);
     int (*move_abs)(Card *c, int axis, double pos, double vel);
     void (*stop_axes)(Card *c); /* step 37: every axis stops where it is (Stop, Hold, Abort) */
+    void (*halt)(Card *c, int axis); /* step 39: one axis stops where it is (jog released, Halt) */
     void (*close)(Card *c);
 } CardVt;
 

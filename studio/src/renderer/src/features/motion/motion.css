@@ -1,0 +1,142 @@
+/* N05 Motion (Improved design › N05 at 1920 × 1080): axes 660 : jog 398 on top (252 high), points below — proportions (step 9 rule) */
+.n05 {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 660fr) minmax(0, 398fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--gap);
+}
+.n05-empty {
+  grid-column: 1 / -1;
+  max-width: 640px;
+}
+.n05-axes,
+.n05-jog,
+.n05-points {
+  min-height: 0;
+  overflow: auto;
+}
+.n05-points {
+  grid-column: 1 / -1;
+}
+/* the axis name selects the axis for the jog pad */
+.n05-pick {
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: var(--radius-input);
+  cursor: pointer;
+  text-align: left;
+}
+.n05-pick:hover {
+  background: var(--hover);
+}
+.n05-pick:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.n05-pick[aria-pressed='true'] {
+  background: var(--accent-lt);
+  color: var(--accent-text);
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.n05-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.n05-modes {
+  width: 100%;
+}
+.n05-jogrow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+/* hold-to-run: big targets (design 180 × 54), no text selection or touch scrolling while held */
+.n05-jogbtn {
+  height: 54px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-lg);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+.n05-jogbtn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.n05-jogbtn:active:not(:disabled) {
+  background: var(--accent-lt);
+  border-color: var(--accent);
+}
+.n05-jogbtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.n05-jogbtn:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  background: var(--field-disabled-bg);
+}
+.n05-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+}
+.n05-acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+}
+.n05-acts .btn,
+.n05-fields .btn {
+  min-width: 0;
+}
+.n05-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.n05-pacts {
+  display: inline-flex;
+  gap: 4px;
+}
+.n05-pacts .btn {
+  min-width: 0;
+  padding: 0 8px;
+}
+.n05-preview {
+  border-collapse: collapse;
+  margin-top: 10px;
+  width: 100%;
+}
+.n05-preview th,
+.n05-preview td {
+  border: 1px solid var(--table-line);
+  padding: 4px 10px;
+  text-align: right;
+}
+.n05-preview th:first-child,
+.n05-preview td:first-child {
+  text-align: left;
+}
+.n05-preview th {
+  background: var(--table-head);
+  color: var(--on-accent);
+}
+.n05-delta {
+  background: var(--warn-bg);
+  font-weight: 700;
+}
+.n05-now td {
+  font-weight: 700;
+}

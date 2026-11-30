@@ -9,4 +9,5 @@
 #include "drv/card_sim.c"
 #include "feat/feat_inc.c"
 #include "feat/machine.c"
+#include "feat/motion.c"
 #include "feat/comm.c"

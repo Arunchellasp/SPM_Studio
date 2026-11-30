@@ -6,6 +6,8 @@
  * the simulated runtime, so the header's OFFLINE can be tried without Electron.
  * Step 38: N04 I/O — inputs can be simulated (cmd write), I/O tags forced in Maintenance (shared/io-sim.ts, the same
  * rules and words as spm_rt); evt hw + forces on connect, evt force / audit on every change.
+ * Step 39: N05 Motion — jog / halt / home / power / axis_reset / move / move_point / teach (shared/motion-sim.ts, the
+ * rules and words of spm_rt); evt axes + points on connect, evt axes when an axis changes, evt teach / audit.
  */
 import { makeSimProject } from './sim-project'
 import { PackMachine } from '@shared/packml-sim'
@@ -14,6 +16,7 @@ import { verifyRt } from '@shared/compile'
 import type { RtFile } from '@shared/generated/rt'
 import { AlarmBook } from '@shared/alarm-sim'
 import { IoBook, isInputKind, type IoTag, type IoValue } from '@shared/io-sim'
+import { MotionBook, type MoTag } from '@shared/motion-sim'
 import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
 import type { PackCommand, PackMode } from '@shared/packml'
@@ -55,6 +58,13 @@ export function installSimApi(): void {
     }
   )
   const hwEvt = (): RuntimeEvent => ({ ev: 'hw', ts: Date.now(), card: 'Simulator (browser)', sim: true })
+  // step 39: the demo's axes and points
+  const motion = new MotionBook(
+    () => demoTags.tags as MoTag[],
+    (e) => {
+      if (status.link === 'online' && runtime === 'running') emitEvent(e)
+    }
+  )
 
   const status: RuntimeStatus = {
     link: 'online',
@@ -69,6 +79,8 @@ export function installSimApi(): void {
   const machine = new PackMachine((m) => {
     if (m.state === 'RESETTING') fresh() // Reset: every flow back to its Start
     if (m.state === 'ABORTING') io.unforceAll('runtime', current, 'abort') // step 38: an abort leaves nothing forced
+    if (m.state === 'ABORTING') motion.abort() // step 39: a moving axis → ErrorStop
+    if (m.state === 'STARTING') motion.haltManual() // the program takes the axes
     if (status.link === 'online' && runtime === 'running') emitEvent(machineEvt())
   })
   const machineEvt = (): RuntimeEvent => ({ ev: 'machine', ts: Date.now(), ...machine.status, prog: rt ? rt.crc : null })
@@ -108,6 +120,8 @@ export function installSimApi(): void {
     emitEvent({ ts: Date.now(), ...alarms.snapshot() }) // … and the whole alarm list
     emitEvent(hwEvt()) // step 38: the card (N04's tree) and the forces
     emitEvent(io.snapshot())
+    emitEvent(motion.axesEvt()) // step 39: N05
+    emitEvent(motion.pointsEvt())
   }
   setInterval(() => {
     if (status.link === 'online' && runtime === 'running') lastPong = Date.now() // ping answered
@@ -140,6 +154,7 @@ export function installSimApi(): void {
     tick += 1
     if (status.link !== 'online' || runtime !== 'running') return // no frames from a stopped or hung runtime
     if (machine.running && runner) runner.tick(50)
+    motion.tick(50) // step 39
     const state: RuntimeState = {
       seq: ++seq,
       values: io.apply({
@@ -157,6 +172,8 @@ export function installSimApi(): void {
 
   const command = async (op: string, args: Record<string, unknown> = {}): Promise<CommandResult> => {
     if (status.link !== 'online') return { ok: false, err: 'OFFLINE', msg: 'runtime not connected' }
+    const mr = motion.command(op, args, machine.status.mode, machine.status.state) // step 39 · N05
+    if (mr) return mr
     switch (op) {
       case 'start':
       case 'hold':
@@ -167,6 +184,7 @@ export function installSimApi(): void {
         const was = machine.status.mode
         const r = machine.setMode(args.mode as PackMode)
         if (r.ok && was === 'Maintenance' && args.mode !== 'Maintenance') io.unforceAll(args.user, current, 'leaving Maintenance') // step 38
+        if (r.ok && was === 'Manual' && args.mode !== 'Manual') motion.haltManual() // step 39
         return r
       }
       case 'force':
@@ -229,6 +247,8 @@ export function installSimApi(): void {
           cb({ ts: Date.now(), ...alarms.snapshot() })
           cb(hwEvt()) // step 38
           cb(io.snapshot())
+          cb(motion.axesEvt()) // step 39
+          cb(motion.pointsEvt())
         }, 0)
         return sub(eventCbs, cb, machineEvt())
       }

@@ -86,7 +86,9 @@ int alarm_has(const AlarmList *l, const char *code); /* in the list and active *
 void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text, uint8_t priority, const char *time);
 
 /* comm → RT: commands (many producers on the comm side under a lock, one consumer: the RT cycle, lock-free) */
-typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_FORCE, OP_UNFORCE, OP_UNFORCE_ALL, OP_COUNT } CmdOp;
+typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_FORCE, OP_UNFORCE, OP_UNFORCE_ALL,
+               OP_JOG, OP_HALT, OP_HOME, OP_POWER, OP_AXIS_RESET, OP_MOVE, OP_MOVE_POINT, OP_TEACH, /* step 39 · N05 Motion */
+               OP_COUNT } CmdOp;
 typedef struct Cmd {
     uint32_t client; /* who asked (the answer goes back to it) */
     int32_t id;
@@ -94,7 +96,9 @@ typedef struct Cmd {
     char code[16], user[48];
     int32_t tag;
     uint8_t is_bool;
-    double value;
+    double value;   /* write / force: the value · jog / move / move_point: the speed (units / s) · power: 1 = on */
+    double arg;     /* step 39 · jog: the step (0 = continuous, hold-to-run) · move: the target */
+    int8_t dir;     /* jog: -1 or +1 */
     Prog *prog; /* download: checked and built on the comm side; the RT cycle only swaps the pointer */
 } Cmd;
 #define CMDQ_N 256
@@ -107,7 +111,7 @@ int cmdq_pop(CmdQueue *q, Cmd *c);        /* RT side; 0 = got one */
 
 /* RT → comm: events and answers, one producer (RT) and one consumer (the pump). Events are never dropped
  * on purpose: 4096 entries; if it is ever full the event is counted in 'lost' (design 'Comm thread'). */
-typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE } EvType;
+typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE, EV_TEACH } EvType;
 /* step 38: what an EV_FORCE says happened to an I/O tag — each one is an audit line */
 typedef enum ForceAct { FA_FORCE, FA_UNFORCE, FA_SIMULATE } ForceAct;
 typedef struct Ev {
@@ -127,6 +131,8 @@ typedef struct Ev {
     int32_t tag;      /* EV_FORCE: tag id; act = ForceAct, by = user, msg = why ("leaving Maintenance", "abort") */
     uint8_t is_bool;  /* EV_FORCE: value and was are BOOL */
     double val, was;  /* EV_FORCE: the new value (force, simulate), the value before */
+    uint8_t pn;       /* step 39 · EV_TEACH: tag = the point, by = who, pv = the taught values, pw = the values before */
+    float pv[POINT_AXES], pw[POINT_AXES];
 } Ev;
 #define EVR_N 4096
 typedef struct EvRing {
@@ -137,12 +143,26 @@ typedef struct EvRing {
 void evr_push(EvRing *r, const Ev *e); /* RT side */
 int evr_pop(EvRing *r, Ev *e);         /* comm side; 0 = got one */
 
+/* step 39 · N05 Motion: each axis has a PLCopen state (MC_ReadStatus), the RT thread owns it */
+typedef enum AxState { AX_DISABLED, AX_STANDSTILL, AX_HOMING, AX_DISCRETE, AX_CONTINUOUS, AX_STOPPING, AX_ERRORSTOP, AX__N } AxState;
+extern const char *const AX_STATE_NAMES[AX__N]; /* "Disabled", "Standstill", … the PLCopen names, as shared/motion-sim.ts */
+#define AXV_MAX 16              /* axes the machine follows (AXIS tags on the card) */
+#define JOG_DEADMAN_US 300000u  /* hold-to-run: a continuous jog stops if no jog command came for 300 ms */
+typedef struct AxisView {       /* what the studio sees of one axis (evt axes) */
+    uint16_t tag;
+    uint8_t state, homed;
+    float pos, vel, target;
+    char err[48];               /* ErrorStop: why */
+} AxisView;
+
 /* RT → comm: all tag values, a triple buffer — the RT cycle always has a buffer to write, the comm side always
  * has a complete one to read; nobody waits (the design's 'double buffer', with a spare so neither side blocks) */
 typedef struct ValueTriple {
     Value *buf[3];
     uint16_t pc[3][FLOW_MAX]; /* step 37: the step of each flow, travels with the values */
     uint8_t nf[3];
+    AxisView ax[3][AXV_MAX]; /* step 39 */
+    uint8_t nax[3];
     uint16_t n;
     volatile uint32_t mid; /* index of the middle buffer | 4 when it holds a newer copy */
     uint32_t back, front;  /* back: RT only · front: comm only */
@@ -151,6 +171,7 @@ int vtri_init(ValueTriple *t, uint16_t n, Arena *a);
 void vtri_publish(ValueTriple *t, const TagDB *db, const uint16_t *pc, uint8_t nf); /* RT: every tag value + flow steps, then swap */
 const Value *vtri_read(ValueTriple *t);                                               /* comm: the newest complete copy */
 const uint16_t *vtri_pcs(const ValueTriple *t, uint8_t *nf);                          /* comm: the steps of that copy */
+const AxisView *vtri_axes(const ValueTriple *t, uint8_t *n);                           /* comm: the axes of that copy (step 39) */
 
 /* step 37: one running instance per flow (design 5d) */
 typedef enum FlowState { FS_RUN, FS_ERR } FlowState;
@@ -165,6 +186,14 @@ typedef struct FlowInst {
     uint32_t cycles; /* END reached since the last Reset / Download */
 } FlowInst;
 
+typedef struct AxisRt {
+    uint16_t tag;
+    uint8_t state, homed;
+    uint8_t manual;       /* the move is a manual one (jog, home, move): a mode change or Start ends it */
+    uint64_t jog_until;   /* continuous jog: µs when it stops unless a jog command comes again; 0 = no jog */
+    char err[48];
+} AxisRt;
+
 typedef struct Machine {
     PackState state;
     PackMode mode;
@@ -176,6 +205,8 @@ typedef struct Machine {
     TagDB *db;              /* step 37: what the flows read and write */
     uint16_t n_forced;      /* step 38: I/O tags with F_FORCED */
     Card *card;
+    AxisRt ax[AXV_MAX];    /* step 39: every AXIS tag on the card, in tag order */
+    uint8_t n_ax;
     AlarmList alarms;
     EvRing *out;
     uint8_t demo;                                  /* SimCard alarm demo (config sim.demo_alarms) */
@@ -189,6 +220,11 @@ void machine_start_program(Machine *m, Prog *p, uint64_t now_us); /* at start-up
 int prog_load_file(const char *path, const TagDB *db, Prog **out, Err *e);
 void machine_cmd(Machine *m, const Cmd *c, uint64_t now_us, TagDB *db, Card *card); /* RT: one command → events + answer */
 void machine_tick(Machine *m, uint64_t now_us);                                    /* RT: acting states, demo timers */
+/* step 39 · N05 Motion (motion.c) */
+AxisRt *motion_axis(Machine *m, int tag);           /* the axis of an AXIS tag, or NULL */
+int motion_cmd(Machine *m, const Cmd *c, uint64_t now_us); /* jog … teach: 1 = handled (answer sent) */
+void motion_tick(Machine *m, uint64_t now_us);      /* RT: the PLCopen state of each axis, the jog deadman, homing done */
+void motion_publish(const Machine *m, ValueTriple *t); /* RT: the axes into the buffer vtri_publish hands over next */
 
 /* ================================================================ step 36 · messages (schemas/message.schema.json) */
 typedef enum MsgKind { MSG_IGNORE, MSG_PING, MSG_CMD, MSG_BAD_CMD } MsgKind;
@@ -223,6 +259,31 @@ char *msg_force(uint64_t ts, const TagDB *db, const Ev *e, const char *time);
 char *audit_line(const char *stamp, const TagDB *db, const Ev *e);
 char *msg_audit(uint64_t ts, const char *stamp, const TagDB *db, const Ev *e);
 
+/* step 39 · N05: the axes (on connect, at 20 Hz when they change), the points with who taught them and their history */
+#define POINT_HIST 8
+typedef struct PointHist {
+    float v[POINT_AXES];
+    char by[48], at[24];
+} PointHist;
+typedef struct PointInfo {
+    uint8_t taught; /* by / at are known (points.json or a teach since start-up) */
+    char by[48], at[24];
+    uint8_t nh;            /* history: the values before each teach, newest first */
+    PointHist h[POINT_HIST];
+} PointInfo;
+typedef struct PointBook {
+    PointInfo *p; /* one per tag (only POINT tags are used) */
+    uint16_t n;
+    const char *path; /* points.json next to config.json */
+} PointBook;
+char *msg_axes(uint64_t ts, const TagDB *db, const AxisView *a, uint8_t n);
+char *msg_points(uint64_t ts, const TagDB *db, const PointBook *pb);
+char *msg_teach(uint64_t ts, const TagDB *db, const PointBook *pb, uint16_t tag);
+/* points.json: 0 = loaded (or no file yet) — the values go into the POINT tags; else 2 and the reason */
+int points_load(const char *path, TagDB *db, PointBook *pb, Err *e);
+void points_teach(PointBook *pb, const TagDB *db, const Ev *e, const char *stamp); /* the history, who and when */
+int points_save(const PointBook *pb, const TagDB *db, Err *e);
+
 /* ================================================================ step 36 · the WebSocket server (civetweb) */
 typedef void (*CommLog)(const char *fmt, ...);
 typedef struct Comm Comm;
@@ -239,6 +300,7 @@ typedef struct CommConf {
     const char *card;       /* step 38: the card's name (evt hw) */
     uint8_t sim;            /* the card is simulated: inputs can be simulated */
     const char *audit_path; /* logs/audit.log: every force, unforce and simulate, one JSON line each */
+    PointBook *points;      /* step 39: taught points (the comm side owns it after start) */
 } CommConf;
 Comm *comm_start(const CommConf *c, Err *e); /* listens on 127.0.0.1:port */
 void comm_pump(Comm *c);                     /* main thread, every few ms: events out, state frames at 20 Hz */

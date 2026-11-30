@@ -34,6 +34,7 @@ typedef struct Runtime {
     uint64_t t0, last_us;
     /* step 36: the machine (RT thread) and the link to the studio */
     Machine machine;
+    PointBook points; /* step 39: who taught each point and its history (comm side after start) */
     CmdQueue cmdq;
     EvRing events;
     ValueTriple values;
@@ -93,6 +94,7 @@ static void rt_cycle(void *user, uint64_t deadline_us, uint64_t start_us)
     machine_flows(&r->machine, start_us);                                                 /* 3. flows (step 37) */
     machine_tick(&r->machine, start_us);                                                  /* 4. machine */
     io_write_outputs(&r->tags, &r->card, &r->io);                                         /* 5. outputs */
+    motion_publish(&r->machine, &r->values);                                              /* step 39: the axes travel with the values */
     vtri_publish(&r->values, &r->tags, r->machine.pcs, r->machine.prog ? (uint8_t)r->machine.prog->n_flows : 0); /* 6. → comm */
     stats_cycle(&r->stats, deadline_us, start_us, os_now_us());                           /* 7. statistics */
 }
@@ -134,6 +136,12 @@ int main(int argc, char **argv)
     logf_("tags %u from %s (tags_crc %08X) · I/O %u in, %u out · card %s · %u cylinder(s) in the sim model", g.tags.n, g.cfg.tags_path,
           g.tags.crc, g.io.n_in, g.io.n_out, g.card.vt->name, ((SimCard *)g.card.impl)->n_cyl);
 
+    static char points_path[SPM_PATH_MAX]; /* step 39: taught points, next to config.json */
+    os_join(g.cfg.dir, "points.json", points_path, sizeof points_path);
+    if (points_load(points_path, &g.tags, &g.points, &e)) return fail(2, &e);
+    uint16_t n_taught = 0;
+    for (uint16_t i = 0; i < g.tags.n; i++) n_taught = (uint16_t)(n_taught + g.points.p[i].taught);
+    if (n_taught) logf_("points: %u taught in %s (they replace the values of tags.json)", n_taught, points_path);
     machine_init(&g.machine, &g.events, g.cfg.sim_demo_alarms);
     machine_bind(&g.machine, &g.tags, &g.card);
     Prog *prog = NULL;
@@ -146,13 +154,14 @@ int main(int argc, char **argv)
     } else
         logf_("no %s yet · Download one from the studio", g.cfg.program_path);
     if (vtri_init(&g.values, g.tags.n, &g.arena)) return fail(2, &(Err){"out of memory (value buffers)"});
+    motion_publish(&g.machine, &g.values);
     vtri_publish(&g.values, &g.tags, g.machine.pcs, 0);
     static char audit[SPM_PATH_MAX]; /* step 38: next to the log — every force, unforce, simulate */
     char logdir[SPM_PATH_MAX];
     os_dir_of(g.cfg.log_path, logdir, sizeof logdir);
     os_join(logdir, "audit.log", audit, sizeof audit);
     CommConf cc = {g.cfg.ws_port, SPM_RT_VERSION, g.cfg.cycle_us, &g.per_max_1s, &g.tags, &g.cmdq, &g.events, &g.values, logf_,
-                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit};
+                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit, &g.points};
     Comm *comm = comm_start(&cc, &e);
     if (!comm) return fail(6, &e);
     logf_("link: ws://127.0.0.1:%u (this PC only) · %s", g.cfg.ws_port,

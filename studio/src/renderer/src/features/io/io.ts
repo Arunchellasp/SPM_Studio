@@ -163,4 +163,15 @@ export function changedText(ms: number | undefined): string {
 }
 
 /** the value of an audit line / force as text */
-export const valueText = (v: unknown): string => (v === true ? 'TRUE' : v === false ? 'FALSE' : v === undefined || v === null ? '–' : String(v))
+export const valueText = (v: unknown): string =>
+  v === true
+    ? 'TRUE'
+    : v === false
+      ? 'FALSE'
+      : v === undefined || v === null
+        ? '–'
+        : typeof v === 'object' // step 39: a teach — the point's values by axis
+          ? Object.entries(v as Record<string, unknown>)
+              .map(([k, x]) => `${k} ${String(x)}`)
+              .join(' · ')
+          : String(v)

@@ -27,15 +27,15 @@ export interface ForceEntry {
   by: string
   time: string
 }
-export type AuditAction = 'force' | 'unforce' | 'simulate'
+export type AuditAction = 'force' | 'unforce' | 'simulate' | 'teach'
 export interface AuditEntry {
   time: string // "2026-11-30 08:41:07.123"
   user: string
   action: AuditAction
   tag: string
   kind: string
-  value: IoValue
-  was: IoValue
+  value: IoValue | Record<string, number> // step 39: teach → the point's values by axis
+  was: IoValue | Record<string, number>
   why?: string
 }
 export interface IoEvent {

@@ -7,6 +7,7 @@
  * - while retrying, the link stays 'offline' (no flicker to 'connecting' on every try) — step 31
  * - keeps the last machine state and the alarm list, so a window that loads later gets them (getReplay) — step 33
  *   step 38: also the card (evt hw) and the forces (evt forces / force) — N04 of a window loaded after connecting
+ *   step 39: also the axes (evt axes) and the points (evt points / teach) — N05
  * - every new connection starts clean (values, pc, replay) — it may be a different runtime — step 34
  */
 import { EventEmitter } from 'node:events'
@@ -44,6 +45,8 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
   private alarms: AlarmEntry[] | null = null
   private lastHw?: RuntimeEvent
   private forces: Map<number, Record<string, unknown>> | null = null
+  private lastAxes?: RuntimeEvent
+  private points: Map<number, Record<string, unknown>> | null = null
 
   constructor(private readonly url: string) {
     super()
@@ -108,6 +111,8 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
       this.alarms = null
       this.lastHw = undefined
       this.forces = null
+      this.lastAxes = undefined
+      this.points = null
       this.dirty = true
       this.setStatus({ link: 'online', lastError: undefined })
       ws.send(JSON.stringify({ t: 'ping' }))
@@ -171,6 +176,8 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
     if (this.alarms) out.push({ ev: 'alarms', ts: this.alarmTs, list: this.alarms })
     if (this.lastHw) out.push(this.lastHw)
     if (this.forces) out.push({ ev: 'forces', ts: this.alarmTs, list: [...this.forces.values()] })
+    if (this.lastAxes) out.push(this.lastAxes)
+    if (this.points) out.push({ ev: 'points', ts: this.alarmTs, list: [...this.points.values()] })
     return out
   }
 
@@ -178,6 +185,14 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
   private remember(e: RuntimeEvent): void {
     if (e.ev === 'machine') this.lastMachine = e
     if (e.ev === 'hw') this.lastHw = e // step 38
+    if (e.ev === 'axes') this.lastAxes = e // step 39
+    if (e.ev === 'points' && Array.isArray(e.list))
+      this.points = new Map((e.list as Record<string, unknown>[]).map((p) => [Number(p.tag), p]))
+    if (e.ev === 'teach' && e.point && typeof e.point === 'object') {
+      const p = e.point as Record<string, unknown>
+      this.points ??= new Map()
+      this.points.set(Number(p.tag), p)
+    }
     if (e.ev === 'forces' && Array.isArray(e.list))
       this.forces = new Map((e.list as Record<string, unknown>[]).map((f) => [Number(f.tag), f]))
     if (e.ev === 'force' && Number.isInteger(e.tag)) {

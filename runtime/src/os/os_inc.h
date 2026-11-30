@@ -14,6 +14,7 @@ int os_read_file(const char *path, Arena *a, char **text, size_t *len, Err *e);
 void os_dir_of(const char *path, char *out, size_t cap);
 void os_join(const char *dir, const char *rel, char *out, size_t cap);
 int os_mkdirs_for(const char *file_path); /* create the folders a file will be written in */
+int os_replace_file(const char *from, const char *to); /* step 39: rename over an existing file (0 = done) */
 
 /* 32-bit atomics between the RT thread and the main thread (no C11 <stdatomic.h>: MSVC) */
 uint32_t os_atomic_load(volatile uint32_t *p);

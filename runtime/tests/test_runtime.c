@@ -252,6 +252,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_link.c"
 #include "test_flow.c"
 #include "test_io.c"
+#include "test_motion.c"
 
 int main(void)
 {
@@ -287,5 +288,14 @@ int main(void)
     RUN_TEST(test_U38_4_leaving_maintenance_and_abort_end_every_force_stop_keeps_them);
     RUN_TEST(test_U38_5_simulate_an_input_on_the_simcard_led_follows_audited);
     RUN_TEST(test_U38_6_force_over_the_websocket_evt_force_audit_line_list_on_connect);
+    RUN_TEST(test_U39_1_jog_only_in_manual_never_while_running_speed_limited_by_vmax);
+    RUN_TEST(test_U39_2_jog_limits_continuous_stops_at_the_soft_limit_a_step_beyond_is_refused);
+    RUN_TEST(test_U39_3_hold_to_run_deadman_300_ms_halt_and_leaving_manual_stop_at_once);
+    RUN_TEST(test_U39_4_a_step_jog_moves_exactly_the_step);
+    RUN_TEST(test_U39_5_home_to_the_limit_the_tag_names_move_to_target_only_when_homed);
+    RUN_TEST(test_U39_6_teach_a_point_and_move_back_to_it);
+    RUN_TEST(test_U39_7_disabled_and_errorstop_refuse_moves_reset_and_enable_bring_it_back);
+    RUN_TEST(test_U39_8_a_flows_move_abs_goes_to_the_point_as_taught_now);
+    RUN_TEST(test_U39_9_link_jog_decode_axes_points_teach_events_points_json_and_audit);
     return UNITY_END();
 }

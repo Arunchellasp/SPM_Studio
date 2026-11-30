@@ -15,6 +15,9 @@
  *   step 38: N04 I/O (src/shared/io-sim.ts, the rules and words of spm_rt) — cmd force / unforce / unforce_all
  *   (Maintenance only), cmd write on an input = a simulated sensor; evt hw + forces on connect, evt force / audit.
  *   The tags come from SPM_PROJECT_DIR (default projects/demo); the audit lines are printed.
+ *   step 39: N05 Motion (src/shared/motion-sim.ts, the rules and words of spm_rt) — cmd jog / halt / home / power /
+ *   axis_reset / move / move_point / teach; evt axes + points on connect, evt axes when an axis changes, evt teach /
+ *   audit. Taught points live only as long as the mock runs (spm_rt writes points.json).
  *
  *   npm run mock-runtime          (on the PC: start-mock-runtime.cmd)
  */
@@ -32,6 +35,7 @@ const { AlarmBook } = await jiti.import(resolve(here, '../src/shared/alarm-sim.t
 const { FlowRunner } = await jiti.import(resolve(here, '../src/shared/flow-sim.ts'))
 const { verifyRt } = await jiti.import(resolve(here, '../src/shared/compile.ts'))
 const { IoBook, isInputKind } = await jiti.import(resolve(here, '../src/shared/io-sim.ts'))
+const { MotionBook } = await jiti.import(resolve(here, '../src/shared/motion-sim.ts'))
 
 const PORT = Number(process.env.SPM_RUNTIME_PORT ?? 7600)
 const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT })
@@ -61,6 +65,13 @@ const io = new IoBook(
   () => ioTags,
   (e) => {
     if (e.ev === 'audit') console.log(`audit ${e.action} ${e.tag} = ${e.value} (was ${e.was}) by ${e.user}${e.why ? ` (${e.why})` : ''}`)
+    broadcast({ t: 'evt', ...e })
+  }
+)
+const motion = new MotionBook(
+  () => ioTags,
+  (e) => {
+    if (e.ev === 'audit') console.log(`audit teach ${e.tag} = ${JSON.stringify(e.value)} (was ${JSON.stringify(e.was)}) by ${e.user}`)
     broadcast({ t: 'evt', ...e })
   }
 )
@@ -100,6 +111,8 @@ const machine = new PackMachine((s) => {
   }
   if (s.state === 'RESETTING') fresh()
   if (s.state === 'ABORTING') io.unforceAll('runtime', current, 'abort') // step 38
+  if (s.state === 'ABORTING') motion.abort() // step 39
+  if (s.state === 'STARTING') motion.haltManual()
   if (s.state === 'STOPPED') alarms.clear('E1202') // cleared by Reset after the abort
 })
 const reply = (ws, id, r) => send(ws, { t: 'res', id, ...r })
@@ -111,6 +124,8 @@ wss.on('connection', (ws) => {
   send(ws, { t: 'evt', ts: Date.now(), ...alarms.snapshot() })
   send(ws, hwEvt()) // step 38
   send(ws, { t: 'evt', ...io.snapshot() })
+  send(ws, { t: 'evt', ...motion.axesEvt() }) // step 39
+  send(ws, { t: 'evt', ...motion.pointsEvt() })
 
   ws.on('message', (raw) => {
     let m
@@ -122,6 +137,8 @@ wss.on('connection', (ws) => {
     if (m.t === 'ping')
       return send(ws, { t: 'pong', version: '0.0.0-mock', cycle_us: 1000, cycle_max_us: 1000 + Math.round(Math.random() * 150) })
     if (m.t !== 'cmd') return
+    const mr = motion.command(m.op, m, machine.status.mode, machine.status.state) // step 39 · N05
+    if (mr) return reply(ws, m.id, mr)
     switch (m.op) {
       case 'start':
       case 'hold':
@@ -133,6 +150,7 @@ wss.on('connection', (ws) => {
         const was = machine.status.mode
         const r = machine.setMode(m.mode)
         if (r.ok && was === 'Maintenance' && m.mode !== 'Maintenance') io.unforceAll(m.user, current, 'leaving Maintenance') // step 38
+        if (r.ok && was === 'Manual' && m.mode !== 'Manual') motion.haltManual() // step 39
         reply(ws, m.id, r)
         break
       }
@@ -182,6 +200,7 @@ wss.on('connection', (ws) => {
 // 20 Hz: the flow engine runs while EXECUTE; every cycle a state frame (pc per flow, values by tag id)
 setInterval(() => {
   if (machine.running && runner) runner.tick(50)
+  motion.tick(50) // step 39
   broadcast({ t: 'state', seq: ++seq, v: vals(), pc: pcs() })
 }, 50)
 

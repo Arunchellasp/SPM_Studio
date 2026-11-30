@@ -149,12 +149,21 @@ static void sim_stop_axes(Card *c)
     }
 }
 
+static void sim_halt(Card *c, int axis)
+{
+    if (axis < 0 || axis >= CARD_AX_MAX) return;
+    CardAxis *a = &c->ax[axis];
+    a->target = a->pos;
+    a->moving = 0;
+    a->in_pos = 1;
+}
+
 static void sim_close(Card *c)
 {
     c->impl = NULL;
 }
 
-const CardVt SIM_CARD = {"SimCard", sim_open, sim_channel, sim_bind, sim_read_inputs, sim_write_outputs, sim_axes_update, sim_move_abs, sim_stop_axes, sim_close};
+const CardVt SIM_CARD = {"SimCard", sim_open, sim_channel, sim_bind, sim_read_inputs, sim_write_outputs, sim_axes_update, sim_move_abs, sim_stop_axes, sim_halt, sim_close};
 
 int card_open(Card *c, const RtConfig *cfg, Err *e)
 {

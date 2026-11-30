@@ -50,7 +50,8 @@ static char *buf_done(Buf *b, int rc)
 }
 
 /* ---------------------------------------------------------------- decode: one text frame from the studio */
-static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all"};
+static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all",
+                                              "jog", "halt", "home", "power", "axis_reset", "move", "move_point", "teach"};
 
 static void bad(Msg *m, const char *err, const char *fmt, ...)
 {
@@ -150,6 +151,60 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
                 m->cmd.tag = (int32_t)tag->valuedouble;
                 m->cmd.is_bool = (uint8_t)cJSON_IsBool(v);
                 m->cmd.value = cJSON_IsBool(v) ? (cJSON_IsTrue(v) ? 1.0 : 0.0) : v->valuedouble;
+            }
+            break;
+        }
+        case OP_JOG: /* step 39 · N05 */
+        case OP_HALT:
+        case OP_HOME:
+        case OP_POWER:
+        case OP_AXIS_RESET:
+        case OP_MOVE:
+        case OP_MOVE_POINT:
+        case OP_TEACH: {
+            const cJSON *tag = cJSON_GetObjectItemCaseSensitive(root, "tag"), *sp = cJSON_GetObjectItemCaseSensitive(root, "speed");
+            char s[64];
+            js_string(tag, s, sizeof s);
+            if (!cJSON_IsNumber(tag) || tag->valuedouble != (double)(int32_t)tag->valuedouble) {
+                bad(m, "UNKNOWN_TAG", "no tag %s in tags.json", s);
+                break;
+            }
+            m->cmd.tag = (int32_t)tag->valuedouble;
+            if (k == OP_JOG || k == OP_MOVE || k == OP_MOVE_POINT) {
+                if (!cJSON_IsNumber(sp)) {
+                    bad(m, "VALUE", "speed must be a number");
+                    break;
+                }
+                m->cmd.value = sp->valuedouble;
+            }
+            if (k == OP_JOG) {
+                const cJSON *dir = cJSON_GetObjectItemCaseSensitive(root, "dir"), *st = cJSON_GetObjectItemCaseSensitive(root, "step");
+                if (!cJSON_IsNumber(dir) || (dir->valuedouble != 1.0 && dir->valuedouble != -1.0)) {
+                    bad(m, "VALUE", "dir must be -1 or 1");
+                    break;
+                }
+                if (st && (!cJSON_IsNumber(st) || st->valuedouble < 0)) {
+                    bad(m, "VALUE", "step must be 0 (continuous) or a distance");
+                    break;
+                }
+                m->cmd.dir = (int8_t)dir->valuedouble;
+                m->cmd.arg = st ? st->valuedouble : 0.0;
+            }
+            if (k == OP_MOVE) {
+                const cJSON *to = cJSON_GetObjectItemCaseSensitive(root, "target");
+                if (!cJSON_IsNumber(to)) {
+                    bad(m, "VALUE", "target must be a number");
+                    break;
+                }
+                m->cmd.arg = to->valuedouble;
+            }
+            if (k == OP_POWER) {
+                const cJSON *on = cJSON_GetObjectItemCaseSensitive(root, "on");
+                if (!cJSON_IsBool(on)) {
+                    bad(m, "VALUE", "on must be true or false");
+                    break;
+                }
+                m->cmd.value = cJSON_IsTrue(on) ? 1.0 : 0.0;
             }
             break;
         }
@@ -286,6 +341,17 @@ char *msg_force(uint64_t ts, const TagDB *db, const Ev *e, const char *time)
     rc |= buf_str(&b, "}");
     return buf_done(&b, rc);
 }
+/* step 39: a point's values as {"AX_S1_X":120,"AX_S1_Z":85.5} */
+static int point_vals(Buf *b, const TagDB *db, const PointDef *pd, const float *v)
+{
+    int rc = buf_str(b, "{");
+    for (uint8_t q = 0; q < pd->n; q++) {
+        rc |= buf_str(b, q ? "," : "");
+        rc |= json_esc(b, db->t[pd->axis[q]].name);
+        rc |= buf_fmt(b, ":%.7g", (double)v[q]);
+    }
+    return rc | buf_str(b, "}");
+}
 static int audit_fields(Buf *b, const char *stamp, const TagDB *db, const Ev *e)
 {
     const Tag *t = &db->t[e->tag];
@@ -293,6 +359,14 @@ static int audit_fields(Buf *b, const char *stamp, const TagDB *db, const Ev *e)
     rc |= json_esc(b, stamp);
     rc |= buf_str(b, ",\"user\":");
     rc |= json_esc(b, e->by);
+    if (e->type == EV_TEACH) { /* step 39: teach is audited (design N10) */
+        rc |= buf_str(b, ",\"action\":\"teach\",\"tag\":");
+        rc |= json_esc(b, t->name);
+        rc |= buf_str(b, ",\"kind\":\"POINT\",\"value\":");
+        rc |= point_vals(b, db, t->point, e->pv);
+        rc |= buf_str(b, ",\"was\":");
+        return rc | point_vals(b, db, t->point, e->pw);
+    }
     rc |= buf_fmt(b, ",\"action\":\"%s\",\"tag\":", FA_NAMES[e->act % 3]);
     rc |= json_esc(b, t->name);
     rc |= buf_fmt(b, ",\"kind\":\"%s\",\"value\":", kind_name(t->kind));
@@ -321,6 +395,187 @@ char *msg_audit(uint64_t ts, const char *stamp, const TagDB *db, const Ev *e)
     rc |= buf_str(&b, "}");
     return buf_done(&b, rc);
 }
+/* ---------------------------------------------------------------- step 39: N05 Motion — axes, points, teach, points.json */
+char *msg_axes(uint64_t ts, const TagDB *db, const AxisView *a, uint8_t n)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"axes\",\"ts\":%llu,\"list\":[", (unsigned long long)ts);
+    for (uint8_t i = 0; i < n && !rc; i++) {
+        const Tag *t = &db->t[a[i].tag];
+        rc |= buf_fmt(&b, "%s{\"tag\":%u,\"name\":", i ? "," : "", a[i].tag);
+        rc |= json_esc(&b, t->name);
+        rc |= buf_fmt(&b, ",\"state\":\"%s\",\"pos\":%.3f,\"vel\":%.3f,\"target\":%.3f,\"homed\":%s,\"vmax\":%.7g,\"soft_min\":%.7g,\"soft_max\":%.7g,\"err\":",
+                      AX_STATE_NAMES[a[i].state % AX__N], (double)a[i].pos, (double)a[i].vel, (double)a[i].target, a[i].homed ? "true" : "false",
+                      (double)t->axis->vmax, (double)t->axis->soft_min, (double)t->axis->soft_max);
+        rc |= json_esc(&b, a[i].err);
+        rc |= buf_str(&b, "}");
+    }
+    rc |= buf_str(&b, "]}");
+    return buf_done(&b, rc);
+}
+static int point_item(Buf *b, const TagDB *db, const PointBook *pb, uint16_t tag)
+{
+    const Tag *t = &db->t[tag];
+    const PointInfo *pi = &pb->p[tag];
+    int rc = buf_fmt(b, "{\"tag\":%u,\"name\":", tag);
+    rc |= json_esc(b, t->name);
+    rc |= buf_str(b, ",\"values\":");
+    rc |= point_vals(b, db, t->point, t->point->val);
+    rc |= buf_fmt(b, ",\"teach\":%s,\"by\":", t->point->teach ? "true" : "false");
+    rc |= pi->taught ? json_esc(b, pi->by) : buf_str(b, "null");
+    rc |= buf_str(b, ",\"at\":");
+    rc |= pi->taught ? json_esc(b, pi->at) : buf_str(b, "null");
+    rc |= buf_str(b, ",\"history\":[");
+    for (uint8_t h = 0; h < pi->nh; h++) {
+        rc |= buf_str(b, h ? ",{\"values\":" : "{\"values\":");
+        rc |= point_vals(b, db, t->point, pi->h[h].v);
+        rc |= buf_str(b, ",\"by\":");
+        rc |= json_esc(b, pi->h[h].by);
+        rc |= buf_str(b, ",\"at\":");
+        rc |= json_esc(b, pi->h[h].at);
+        rc |= buf_str(b, "}");
+    }
+    return rc | buf_str(b, "]}");
+}
+char *msg_points(uint64_t ts, const TagDB *db, const PointBook *pb)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"points\",\"ts\":%llu,\"list\":[", (unsigned long long)ts), first = 1;
+    for (uint16_t i = 0; i < db->n && !rc; i++) {
+        if (db->t[i].kind != K_POINT || !db->t[i].point) continue;
+        rc |= buf_str(&b, first ? "" : ",");
+        first = 0;
+        rc |= point_item(&b, db, pb, i);
+    }
+    rc |= buf_str(&b, "]}");
+    return buf_done(&b, rc);
+}
+char *msg_teach(uint64_t ts, const TagDB *db, const PointBook *pb, uint16_t tag)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"teach\",\"ts\":%llu,\"point\":", (unsigned long long)ts);
+    rc |= point_item(&b, db, pb, tag);
+    rc |= buf_str(&b, "}");
+    return buf_done(&b, rc);
+}
+void points_teach(PointBook *pb, const TagDB *db, const Ev *e, const char *stamp)
+{
+    if (!pb || !pb->p || e->tag < 0 || e->tag >= db->n) return;
+    PointInfo *pi = &pb->p[e->tag];
+    memmove(&pi->h[1], &pi->h[0], sizeof(PointHist) * (POINT_HIST - 1)); /* the values before, newest first */
+    memset(&pi->h[0], 0, sizeof pi->h[0]);
+    memcpy(pi->h[0].v, e->pw, sizeof e->pw);
+    snprintf(pi->h[0].by, sizeof pi->h[0].by, "%s", pi->taught ? pi->by : "tags.json");
+    snprintf(pi->h[0].at, sizeof pi->h[0].at, "%s", pi->taught ? pi->at : "");
+    if (pi->nh < POINT_HIST) pi->nh++;
+    pi->taught = 1;
+    snprintf(pi->by, sizeof pi->by, "%s", e->by);
+    snprintf(pi->at, sizeof pi->at, "%s", stamp);
+}
+static cJSON *vals_json(const TagDB *db, const PointDef *pd, const float *v)
+{
+    cJSON *o = cJSON_CreateObject();
+    for (uint8_t q = 0; o && q < pd->n; q++) cJSON_AddNumberToObject(o, db->t[pd->axis[q]].name, rnd3((double)v[q]));
+    return o;
+}
+int points_save(const PointBook *pb, const TagDB *db, Err *e)
+{
+    cJSON *root = cJSON_CreateObject(), *pts = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "schema", "spm.points/1");
+    cJSON_AddItemToObject(root, "points", pts);
+    for (uint16_t i = 0; i < db->n; i++) {
+        const PointInfo *pi = &pb->p[i];
+        if (db->t[i].kind != K_POINT || !pi->taught) continue;
+        const PointDef *pd = db->t[i].point;
+        cJSON *p = cJSON_CreateObject(), *h = cJSON_CreateArray();
+        cJSON_AddItemToObject(p, "values", vals_json(db, pd, pd->val));
+        cJSON_AddStringToObject(p, "by", pi->by);
+        cJSON_AddStringToObject(p, "at", pi->at);
+        for (uint8_t k = 0; k < pi->nh; k++) {
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddItemToObject(o, "values", vals_json(db, pd, pi->h[k].v));
+            cJSON_AddStringToObject(o, "by", pi->h[k].by);
+            cJSON_AddStringToObject(o, "at", pi->h[k].at);
+            cJSON_AddItemToArray(h, o);
+        }
+        cJSON_AddItemToObject(p, "history", h);
+        cJSON_AddItemToObject(pts, db->t[i].name, p);
+    }
+    char *text = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!text) return err_set(e, 2, "out of memory (points.json)");
+    char tmp[SPM_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", pb->path);
+    FILE *fp = fopen(tmp, "wb"); /* write beside, then replace: a crash never leaves half a file */
+    int rc = !fp || fputs(text, fp) < 0 || fputs("\n", fp) < 0;
+    if (fp && fclose(fp)) rc = 1;
+    cJSON_free(text);
+    if (rc || os_replace_file(tmp, pb->path)) return err_set(e, 2, "cannot write %s", pb->path);
+    return 0;
+}
+int points_load(const char *path, TagDB *db, PointBook *pb, Err *e)
+{
+    memset(pb, 0, sizeof *pb);
+    pb->path = path;
+    pb->n = db->n;
+    if (!(pb->p = (PointInfo *)calloc(db->n ? db->n : 1u, sizeof(PointInfo)))) return err_set(e, 2, "out of memory (points)");
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0; /* nothing taught yet: the values of tags.json */
+    fclose(fp);
+    Arena a;
+    char *text = NULL;
+    size_t len = 0;
+    if (arena_init(&a, 4u << 20)) return err_set(e, 2, "out of memory (points.json)");
+    if (os_read_file(path, &a, &text, &len, e)) {
+        arena_free(&a);
+        return 2;
+    }
+    cJSON *root = cJSON_ParseWithLength(text, len);
+    arena_free(&a);
+    const cJSON *pts = cJSON_GetObjectItemCaseSensitive(root, "points");
+    int rc = 0;
+    if (!cJSON_IsObject(root) || !cJSON_IsObject(pts)) rc = err_set(e, 2, "%s: not a points file (\"points\": { … } missing)", path);
+    for (const cJSON *p = pts ? pts->child : NULL; !rc && p; p = p->next) {
+        int id = tagdb_find(db, p->string);
+        if (id < 0 || db->t[id].kind != K_POINT) {
+            rc = err_set(e, 2, "%s: \"%s\" is not a POINT in tags.json", path, p->string);
+            break;
+        }
+        PointDef *pd = db->t[id].point;
+        PointInfo *pi = &pb->p[id];
+        const cJSON *vals = cJSON_GetObjectItemCaseSensitive(p, "values"), *by = cJSON_GetObjectItemCaseSensitive(p, "by"),
+                    *at = cJSON_GetObjectItemCaseSensitive(p, "at"), *hist = cJSON_GetObjectItemCaseSensitive(p, "history");
+        float v[POINT_AXES];
+        for (uint8_t q = 0; !rc && q < pd->n; q++) {
+            const Tag *ax = &db->t[pd->axis[q]];
+            const cJSON *x = cJSON_GetObjectItemCaseSensitive(vals, ax->name);
+            if (!cJSON_IsNumber(x)) rc = err_set(e, 2, "%s: %s has no value for %s", path, p->string, ax->name);
+            else if (ax->axis->soft_min < ax->axis->soft_max && (x->valuedouble < ax->axis->soft_min || x->valuedouble > ax->axis->soft_max))
+                rc = err_set(e, 2, "%s: %s = %g is outside the soft limits of %s (%g … %g)", path, p->string, x->valuedouble, ax->name,
+                             (double)ax->axis->soft_min, (double)ax->axis->soft_max);
+            else v[q] = (float)x->valuedouble;
+        }
+        if (rc) break;
+        memcpy(pd->val, v, sizeof(float) * pd->n);
+        pi->taught = 1;
+        snprintf(pi->by, sizeof pi->by, "%s", cJSON_IsString(by) ? by->valuestring : "?");
+        snprintf(pi->at, sizeof pi->at, "%s", cJSON_IsString(at) ? at->valuestring : "");
+        for (const cJSON *h = cJSON_IsArray(hist) ? hist->child : NULL; h && pi->nh < POINT_HIST; h = h->next) {
+            PointHist *ph = &pi->h[pi->nh++];
+            const cJSON *hv = cJSON_GetObjectItemCaseSensitive(h, "values"), *hb = cJSON_GetObjectItemCaseSensitive(h, "by"),
+                        *ha = cJSON_GetObjectItemCaseSensitive(h, "at");
+            for (uint8_t q = 0; q < pd->n; q++) {
+                const cJSON *x = cJSON_GetObjectItemCaseSensitive(hv, db->t[pd->axis[q]].name);
+                ph->v[q] = cJSON_IsNumber(x) ? (float)x->valuedouble : 0.0f;
+            }
+            snprintf(ph->by, sizeof ph->by, "%s", cJSON_IsString(hb) ? hb->valuestring : "?");
+            snprintf(ph->at, sizeof ph->at, "%s", cJSON_IsString(ha) ? ha->valuestring : "");
+        }
+    }
+    cJSON_Delete(root);
+    return rc;
+}
+
 char *msg_state(uint32_t seq, const TagDB *db, const Value *v, const Value *prev, const uint16_t *pc, uint8_t nf)
 {
     Buf b = {0};
@@ -366,6 +621,8 @@ struct Comm {
     uint64_t next_state_us;
     /* step events: at most one per flow every STEP_EV_US — the newest step wins (state frames carry it anyway) */
     ForceInfo *forces; /* step 38: what is forced (sent to a new connection; the runtime's own list is the tags' F_FORCED) */
+    AxisView last_ax[AXV_MAX]; /* step 39: the axes in the last evt axes */
+    uint8_t last_nax;
     int32_t step_pending[FLOW_MAX]; /* -1 = nothing to send */
     uint64_t step_sent_us[FLOW_MAX];
 };
@@ -418,6 +675,8 @@ static void on_ready(struct mg_connection *conn, void *user)
     send_conn(conn, msg_alarms(ts, &c->alarms));
     send_conn(conn, msg_hw(ts, c->c.card ? c->c.card : "?", c->c.sim)); /* step 38: N04's card tree and Simulate */
     send_conn(conn, msg_forces(ts, c->c.db, c->forces));
+    if (c->last_nax) send_conn(conn, msg_axes(ts, c->c.db, c->last_ax, c->last_nax)); /* step 39: N05 (a card with axes) */
+    if (c->c.points) send_conn(conn, msg_points(ts, c->c.db, c->c.points));
     uint32_t n = c->n_cl;
     os_mutex_unlock(&c->lock);
     c->c.log("link: studio connected (%u connected)", n);
@@ -484,7 +743,10 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
         if (full) {
             free(m.cmd.prog);
             answer(c, conn, m.cmd.id, "BUSY", "command queue full");
-        } else if (m.cmd.op != OP_DOWNLOAD && m.cmd.op != OP_FORCE && m.cmd.op != OP_UNFORCE && m.cmd.op != OP_WRITE) /* step 38: those log their result */
+        } else if (m.cmd.op >= OP_JOG && m.cmd.op != OP_JOG) { /* step 39: a jog comes every 100 ms while held — not logged */
+            const char *nm = m.cmd.tag >= 0 && m.cmd.tag < c->c.db->n ? c->c.db->t[m.cmd.tag].name : "?";
+            c->c.log("cmd %s %s%s%s", OP_NAMES[m.cmd.op], nm, m.cmd.user[0] ? " by " : "", m.cmd.user);
+        } else if (m.cmd.op != OP_JOG && m.cmd.op != OP_DOWNLOAD && m.cmd.op != OP_FORCE && m.cmd.op != OP_UNFORCE && m.cmd.op != OP_WRITE) /* step 38: those log their result */
             c->c.log("cmd %s%s%s", OP_NAMES[m.cmd.op], m.cmd.op == OP_ACK ? " " : "", m.cmd.op == OP_ACK ? m.cmd.code : "");
         break;
     }
@@ -514,6 +776,8 @@ Comm *comm_start(const CommConf *conf, Err *e)
         return NULL;
     }
     memcpy(c->last, vtri_read(conf->values), sizeof(Value) * conf->db->n);
+    const AxisView *av = vtri_axes(conf->values, &c->last_nax); /* step 39 */
+    memcpy(c->last_ax, av, sizeof(AxisView) * c->last_nax);
     for (int i = 0; i < FLOW_MAX; i++) c->step_pending[i] = -1;
     char port[32];
     snprintf(port, sizeof port, "127.0.0.1:%u", conf->port); /* only this PC (design: remote access later, with a token) */
@@ -595,6 +859,26 @@ void comm_pump(Comm *c)
             broadcast(c, msg_audit(ts, stamp, c->c.db, &e));
             break;
         }
+        case EV_TEACH: { /* step 39: who / when / history, points.json, the studio, the audit file */
+            if (e.tag < 0 || e.tag >= c->c.db->n || !c->c.points) break;
+            char stamp[24];
+            os_stamp_text(ts, stamp);
+            points_teach(c->c.points, c->c.db, &e, stamp);
+            Err pe = {""};
+            if (points_save(c->c.points, c->c.db, &pe)) c->c.log("teach: %s", pe.msg);
+            broadcast(c, msg_teach(ts, c->c.db, c->c.points, (uint16_t)e.tag));
+            char *line = audit_line(stamp, c->c.db, &e);
+            if (line && c->c.audit_path) {
+                FILE *fp = fopen(c->c.audit_path, "ab");
+                if (fp) {
+                    fputs(line, fp);
+                    fclose(fp);
+                }
+            }
+            free(line);
+            broadcast(c, msg_audit(ts, stamp, c->c.db, &e));
+            break;
+        }
         case EV_FREE:
         case EV_LOG: break;
         }
@@ -611,6 +895,8 @@ void comm_pump(Comm *c)
             c->c.log("%s %s%s%s by %s%s%s%s", FA_NAMES[e.act % 3], c->c.db->t[e.tag].name, e.act == FA_UNFORCE ? "" : " = ", e.act == FA_UNFORCE ? "" : v,
                      e.by, e.msg[0] ? " (" : "", e.msg, e.msg[0] ? ")" : "");
         }
+        else if (e.type == EV_TEACH && e.tag >= 0 && e.tag < c->c.db->n)
+            c->c.log("teach %s by %s → %s", c->c.db->t[e.tag].name, e.by, c->c.points ? c->c.points->path : "(not saved)");
         else if (e.type == EV_RES && !e.ok)
             c->c.log("refused: %s %s", e.err, e.msg);
         else if (e.type == EV_RES && e.crc[0])
@@ -632,6 +918,16 @@ void comm_pump(Comm *c)
     const Value *v = vtri_read(c->c.values);
     uint8_t nf;
     const uint16_t *pc = vtri_pcs(c->c.values, &nf);
+    uint8_t nax;
+    const AxisView *ax = vtri_axes(c->c.values, &nax); /* step 39: evt axes when an axis changed (same 20 Hz) */
+    if (nax != c->last_nax || memcmp(ax, c->last_ax, sizeof(AxisView) * nax)) {
+        char *t = msg_axes(os_wall_ms(), c->c.db, ax, nax);
+        os_mutex_lock(&c->lock);
+        memcpy(c->last_ax, ax, sizeof(AxisView) * nax);
+        c->last_nax = nax;
+        broadcast(c, t);
+        os_mutex_unlock(&c->lock);
+    }
     int pcs_same = nf == c->last_nf && !memcmp(pc, c->last_pc, sizeof(uint16_t) * nf);
     if (pcs_same && !memcmp(v, c->last, sizeof(Value) * c->c.db->n)) return; /* nothing changed: no frame */
     char *text = msg_state(c->seq + 1, c->c.db, v, c->last, pc, nf);

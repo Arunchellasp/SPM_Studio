@@ -46,10 +46,13 @@ typedef struct UdtField {
 /* step 37: what a move and an alarm need from their tags */
 typedef struct AxisDef {
     float vmax, acc, soft_min, soft_max; /* engineering units (mm, mm/s); soft_min == soft_max: no limits */
+    uint8_t home; /* step 39: AxisHome — where Home goes */
 } AxisDef;
+typedef enum AxisHome { AH_NONE, AH_NEG_LIMIT, AH_POS_LIMIT, AH_INDEX } AxisHome; /* tags.json "home" (none = the position now is home) */
 #define POINT_AXES 4
 typedef struct PointDef {
     uint8_t n;
+    uint8_t teach; /* step 39: tags.json "teach" (default true): N05 may teach it */
     uint16_t axis[POINT_AXES];       /* tag ids of the axes, in the order of "values" */
     float val[POINT_AXES];
     const char *axis_name[POINT_AXES]; /* until pass 2 resolves them */

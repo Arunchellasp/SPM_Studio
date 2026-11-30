@@ -126,6 +126,15 @@ int os_mkdirs_for(const char *file_path)
     return 0;
 }
 
+int os_replace_file(const char *from, const char *to)
+{
+#ifdef _WIN32
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : 1;
+#else
+    return rename(from, to) ? 1 : 0;
+#endif
+}
+
 /* ---------------------------------------------------------------- atomics */
 uint32_t os_atomic_load(volatile uint32_t *p)
 {

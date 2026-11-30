@@ -154,6 +154,41 @@ describe('RuntimeBridge', () => {
     ])
   })
 
+  it('U-39.18 the bridge also keeps the axes and the points for a window that loads later (step 39)', async () => {
+    server = null
+    const url = await new Promise<string>((resolve) => {
+      server = new WebSocketServer({ host: '127.0.0.1', port: 0 }, () =>
+        resolve(`ws://127.0.0.1:${(server!.address() as AddressInfo).port}`)
+      )
+      server.on('connection', (ws: WebSocket) => {
+        const evt = (e: object): void => ws.send(JSON.stringify({ t: 'evt', ts: 1, ...e }))
+        evt({ ev: 'axes', list: [{ tag: 3, name: 'AX_S1_X', state: 'Standstill', pos: 0 }] })
+        evt({ ev: 'points', list: [{ tag: 20, name: 'P_A', values: { AX_S1_X: 1 }, by: null }, { tag: 21, name: 'P_B', values: { AX_S1_X: 2 }, by: null }] })
+        evt({ ev: 'axes', list: [{ tag: 3, name: 'AX_S1_X', state: 'ContinuousMotion', pos: 4.5 }] })
+        evt({ ev: 'teach', point: { tag: 21, name: 'P_B', values: { AX_S1_X: 4.5 }, by: 'A' } })
+        ws.on('message', (raw) => JSON.parse(raw.toString()).t === 'ping' && ws.send(JSON.stringify({ t: 'pong' })))
+      })
+    })
+    bridge = new RuntimeBridge(url)
+    const fourth = waitFor<void>((res) => {
+      let n = 0
+      bridge!.on('event', () => ++n === 4 && res())
+    })
+    bridge.start()
+    await fourth
+    expect(bridge.getReplay()).toEqual([
+      { t: 'evt', ts: 1, ev: 'axes', list: [{ tag: 3, name: 'AX_S1_X', state: 'ContinuousMotion', pos: 4.5 }] },
+      {
+        ev: 'points',
+        ts: 0,
+        list: [
+          { tag: 20, name: 'P_A', values: { AX_S1_X: 1 }, by: null },
+          { tag: 21, name: 'P_B', values: { AX_S1_X: 4.5 }, by: 'A' }
+        ]
+      }
+    ])
+  })
+
   it('U-34.6 a new connection starts clean: values and pc of the previous runtime are not kept (found on the PC)', async () => {
     const serve = (port: number, first: object): Promise<string> =>
       new Promise((resolve) => {
