@@ -30,6 +30,14 @@ const api: StudioApi = {
     saveRecipe: (recipe) => ipcRenderer.invoke(IPC.projectSaveRecipe, recipe)
   },
   saveCsv: (name, text) => ipcRenderer.invoke(IPC.saveCsv, { name, text }),
+  data: {
+    info: () => ipcRenderer.invoke(IPC.dataInfo),
+    report: (q) => ipcRenderer.invoke(IPC.dataReport, q),
+    widgets: (q) => ipcRenderer.invoke(IPC.dataWidgets, q),
+    dashboards: () => ipcRenderer.invoke(IPC.dataDashboards),
+    saveDashboards: (d) => ipcRenderer.invoke(IPC.dataSaveDashboards, d),
+    exportReport: (q) => ipcRenderer.invoke(IPC.dataExport, q)
+  },
   alarms: {
     list: (q) => ipcRenderer.invoke(IPC.alarmHistory, q),
     top: (days) => ipcRenderer.invoke(IPC.alarmTop, { days })

@@ -9,6 +9,7 @@
  *   spm_rt [config.json] [--seconds N]     (Ctrl+C stops; outputs go to safe, the summary is logged)
  * Step 37: the flow engine — program.rt.json (loaded at start-up, or downloaded) runs in EXECUTE, one step table per flow.
  * Step 42: N08 Trace — up to 8 signals sampled every cycle, sent to the studio as binary frames.
+ * Step 43: N09 Data — the production logger: parts, states, alarms into production.db (SQLite, plog.c).
  *   exit codes: 1 config · 2 tags · 3 card · 4 I/O map · 5 RT thread · 6 WebSocket port · 7 program.rt.json refused
  */
 #ifdef _WIN32
@@ -155,6 +156,13 @@ int main(int argc, char **argv)
     machine_bind(&g.machine, &g.tags, &g.card);
     g.trace.ring = &g.trace_ring;
     g.machine.trace = &g.trace;
+    snprintf(g.machine.part_flow, sizeof g.machine.part_flow, "%s", g.cfg.prod_flow); /* step 43: N09 */
+    if (g.cfg.prod_ng[0]) {
+        int ng = tagdb_find(&g.tags, g.cfg.prod_ng);
+        if (ng < 0) return fail(2, &(Err){"config.json: production.ng_tag: no such tag in tags.json"});
+        if (g.tags.t[ng].dtype != D_BOOL) return fail(2, &(Err){"config.json: production.ng_tag must be a BOOL tag (TRUE = NG)"});
+        g.machine.ng_tag = ng;
+    }
     Prog *prog = NULL;
     int prc = prog_load_file(g.cfg.program_path, &g.tags, &prog, &e);
     if (prc > 1) return fail(7, &e);
@@ -171,8 +179,15 @@ int main(int argc, char **argv)
     char logdir[SPM_PATH_MAX];
     os_dir_of(g.cfg.log_path, logdir, sizeof logdir);
     os_join(logdir, "audit.log", audit, sizeof audit);
+    static Plog plog; /* step 43: production.db (N09) — on the comm side */
+    if (g.cfg.prod_on) {
+        if (plog_open(&plog, g.cfg.prod_db, &g.tags, &g.cfg, logf_, &e)) return fail(2, &e);
+        logf_("production log: %s · a part = END of %s%s%s", g.cfg.prod_db, g.cfg.prod_flow[0] ? g.cfg.prod_flow : "the first flow",
+              g.cfg.prod_ng[0] ? " · NG when " : "", g.cfg.prod_ng);
+    }
     CommConf cc = {g.cfg.ws_port, SPM_RT_VERSION, g.cfg.cycle_us, &g.per_max_1s, &g.tags, &g.cmdq, &g.events, &g.values, logf_,
-                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit, &g.points, &g.recipe, &g.trace_ring};
+                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit, &g.points, &g.recipe, &g.trace_ring,
+                   g.cfg.prod_on ? &plog : NULL};
     Comm *comm = comm_start(&cc, &e);
     if (!comm) return fail(6, &e);
     logf_("link: ws://127.0.0.1:%u (this PC only) · %s", g.cfg.ws_port,
@@ -207,6 +222,10 @@ int main(int argc, char **argv)
     os_rt_stop(&g.rt);
     comm_pump(comm);
     comm_stop(comm);
+    if (plog.db) { /* step 43: OFF from now on, and everything written */
+        logf_("production log: %u part%s written this run", plog.parts, plog.parts == 1 ? "" : "s");
+        plog_close(&plog, os_wall_ms());
+    }
     if (g.events.lost) logf_("WARNING: %u events were lost (event ring full)", g.events.lost);
     free(g.machine.prog);
     io_all_safe(&g.tags, &g.card, &g.io);

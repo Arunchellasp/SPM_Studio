@@ -24,6 +24,7 @@ import { MotionBook, type MoTag } from '@shared/motion-sim'
 import { RecipeRuntime } from '@shared/recipe-sim'
 import { MemoryAlarmHistory, alarmRecorder } from '@shared/alarm-history'
 import { TraceSim } from '@shared/trace-sim'
+import { DEFAULT_SHIFTS, buildReport, evalWidget, simProduction, widgetProblem, windowsOf, type Dashboard } from '@shared/production'
 import type { RecipeTag } from '@shared/recipes'
 import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
@@ -287,8 +288,46 @@ export function installSimApi(): void {
     return () => set.delete(cb)
   }
 
+  // step 43 · N09: the simulator's machine has a history (shared/production.ts simProduction), the same rules as main
+  const IDEAL = 1800
+  let dashboards: Dashboard = { schema: 'spm.dashboards/1', widgets: [] }
+  const prod = (): { now: number; data: ReturnType<typeof simProduction>; windows: ReturnType<typeof windowsOf> } => {
+    const now = Date.now()
+    return { now, data: simProduction(now), windows: windowsOf(DEFAULT_SHIFTS, now) }
+  }
   const api: StudioApi = {
     alarms: history,
+    data: {
+      info: async () => ({
+        ok: true,
+        windows: windowsOf(DEFAULT_SHIFTS, Date.now()),
+        idealCycleMs: IDEAL,
+        shifts: DEFAULT_SHIFTS,
+        db: 'data/production.db (browser simulator)',
+        record: ['AI_Sealer_Temp', 'AO_Dispense_Pressure', 'RP_SealTime']
+      }),
+      report: async (q) => {
+        const p = prod()
+        const win = p.windows.find((w) => w.key === q.window)
+        return win ? { ok: true, report: buildReport(p.data, win, p.now, IDEAL, q.recipe ?? '') } : { ok: false, why: `no window "${q.window}"` }
+      },
+      widgets: async (q) => {
+        const p = prod()
+        const win = p.windows.find((w) => w.key === q.window)
+        if (!win) return { ok: false, why: `no window "${q.window}"` }
+        const bad = q.widgets.map(widgetProblem).find(Boolean)
+        if (bad) return { ok: false, why: bad }
+        return { ok: true, rows: q.widgets.map((w) => evalWidget(w, p.data, win, p.now, DEFAULT_SHIFTS)) }
+      },
+      dashboards: async () => structuredClone(dashboards),
+      saveDashboards: async (d) => {
+        const bad = d.widgets.map(widgetProblem).find(Boolean)
+        if (bad) return { ok: false, errors: [bad] }
+        dashboards = structuredClone(d)
+        return { ok: true }
+      },
+      exportReport: async (q) => ({ ok: true, file: `(browser) projects/demo/report-${q.window}.xlsx` })
+    },
     saveCsv: async (name, text) => {
       // step 42: the browser has no save dialog of main — a download
       const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))

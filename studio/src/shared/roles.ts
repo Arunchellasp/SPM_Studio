@@ -23,6 +23,8 @@ export type Action =
   | 'alarm:shelve'
   | 'alarm:flood'
   | 'trace'
+  | 'data:export'
+  | 'dashboard:edit'
   | 'mode:Auto'
   | 'mode:Manual'
   | 'mode:Maintenance'
@@ -44,6 +46,8 @@ const MAY: Record<Action, readonly Role[]> = {
   'alarm:shelve': ['Technician', 'Engineer'], // step 41 · N07: shelving hides an alarm for a while — always time-limited
   'alarm:flood': ['Engineer'], // step 41: the SimCard flood test (a test, not an operator's tool)
   trace: ['Operator', 'Technician', 'Engineer'], // step 42 · N08: recording changes nothing in the machine; a Viewer only looks
+  'data:export': ['Operator', 'Technician', 'Engineer'], // step 43 · N09: the shift report leaves the PC
+  'dashboard:edit': ['Technician', 'Engineer'], // step 43 · N09: the project's dashboards.json
   'mode:Auto': ['Technician', 'Engineer'],
   'mode:Manual': ['Technician', 'Engineer'],
   'mode:Maintenance': ['Engineer']

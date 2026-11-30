@@ -1,0 +1,125 @@
+/* N09 Data › Production, OEE and traceability (Improved design › N09) */
+.n09 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+}
+.n09-empty {
+  max-width: 520px;
+}
+.n09-filter {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.n09-filter > :first-child {
+  min-width: 320px;
+}
+.n09-src {
+  flex: 1;
+  color: var(--text-3, #7a8591);
+  font-size: 13px;
+  text-align: right;
+  align-self: center;
+}
+.n09-why {
+  margin: 0;
+  color: var(--text-2, #5b6672);
+}
+.n09-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.n09-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 12px;
+}
+.n09-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 16px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d8dde3);
+  border-radius: 6px;
+}
+.n09-kpi-label {
+  font-size: 13px;
+  color: var(--text-2, #5b6672);
+}
+.n09-kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+}
+.n09-kpi-oee .n09-kpi-value {
+  color: #2563a6;
+}
+.n09-kpi-note {
+  font-size: 12px;
+  color: var(--text-3, #7a8591);
+}
+.n09-charts {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+}
+.n09-chart {
+  width: 100%;
+}
+.n09-scroll {
+  max-height: 40vh;
+  overflow: auto;
+}
+.n09-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.n09-ng {
+  color: #d3312b;
+  font-weight: 700;
+}
+.n09-ok {
+  color: #2e8b3e;
+  font-weight: 600;
+}
+.n09-note {
+  color: var(--text-3, #7a8591);
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.n09-dash {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.n09-dash-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.n09-builder-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.n09-builder-form > * {
+  min-width: 180px;
+}
+.n09-builder-acts {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+.n09-widgets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}

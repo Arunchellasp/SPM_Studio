@@ -278,6 +278,7 @@ void machine_init(Machine *m, EvRing *out, int demo)
     m->mode = PM_AUTO;
     m->out = out;
     m->demo = (uint8_t)demo;
+    m->ng_tag = -1; /* step 43: no NG tag = every part OK */
 }
 static void emit_machine(Machine *m)
 {
@@ -448,14 +449,34 @@ static void set_state(Machine *m, PackState s, uint64_t now)
 typedef StepRes (*StepFn)(Machine *m, FlowInst *f, const Step *s, uint64_t now, char *why, size_t cap);
 static StepRes h_start(Machine *m, FlowInst *f, const Step *s, uint64_t now, char *why, size_t cap)
 {
-    (void)m, (void)f, (void)s, (void)now, (void)why, (void)cap;
+    (void)m, (void)s, (void)why, (void)cap;
+    f->t_cycle = now; /* step 43: a part's cycle starts here */
     return R_DONE;
+}
+/* step 43 · N09: the flow whose END makes a part — by name, the first flow when none is named */
+static int part_flow(const Machine *m)
+{
+    if (!m->prog) return -1;
+    if (!m->part_flow[0]) return 0;
+    for (uint16_t i = 0; i < m->prog->n_flows; i++)
+        if (str_eq(m->prog->flow[i].name, m->part_flow)) return i;
+    return -1;
 }
 static StepRes h_end(Machine *m, FlowInst *f, const Step *s, uint64_t now, char *why, size_t cap)
 {
-    (void)s, (void)now, (void)why, (void)cap;
+    (void)s, (void)why, (void)cap;
     f->cycles++;
     m->cycles_total++;
+    if ((int)(f - m->inst) == part_flow(m) && f->t_cycle) { /* one part: the logger (comm side) writes it to production.db */
+        Ev e;
+        memset(&e, 0, sizeof e);
+        e.type = EV_PART;
+        e.flow = (uint8_t)(f - m->inst);
+        e.val = (double)(now - f->t_cycle) / 1000.0;
+        e.ok = (uint8_t)!(m->ng_tag >= 0 && m->db->t[m->ng_tag].v.b);
+        snprintf(e.msg, sizeof e.msg, "%s", m->prog->flow[e.flow].name);
+        evr_push(m->out, &e);
+    }
     f->jump = 0; /* the next part: from Start again */
     return R_DONE;
 }

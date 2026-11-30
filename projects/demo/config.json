@@ -9,5 +9,15 @@
   "log": "logs/spm_rt.log",
   "ws_port": 7600,
   "stats_s": 10,
-  "sim": { "cylinder_ms": 200, "demo_alarms": true }
+  "sim": { "cylinder_ms": 200, "demo_alarms": true },
+  "production": {
+    "part_flow": "S1_Main",
+    "ideal_cycle_ms": 1800,
+    "record": ["AI_Sealer_Temp", "AO_Dispense_Pressure", "RP_SealTime"],
+    "shifts": [
+      { "name": "A", "start": "06:00" },
+      { "name": "B", "start": "14:00" },
+      { "name": "C", "start": "22:00" }
+    ]
+  }
 }

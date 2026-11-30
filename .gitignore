@@ -19,3 +19,4 @@ studio/scratch/
 # step 35: other runtime builds (Windows cross-build, clang) and the runtime's logs in a project
 runtime/build-*/
 projects/*/logs/
+projects/*/data/

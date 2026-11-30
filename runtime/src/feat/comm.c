@@ -891,6 +891,7 @@ struct Comm {
     TraceSample *tbuf;
     uint8_t *tframe;
     uint64_t trace_sent_us;
+    char operator_[48]; /* step 43: who started the machine last — kept with each part (under lock) */
 };
 #define TRACE_SEND_US 20000u
 #define STEP_EV_US 20000u
@@ -1039,6 +1040,7 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
         os_mutex_lock(&c->lock);
         Client *k = client_of(c, conn);
         m.cmd.client = k ? k->id : 0;
+        if (m.cmd.op == OP_START && m.cmd.user[0]) snprintf(c->operator_, sizeof c->operator_, "%s", m.cmd.user); /* step 43 */
         int full = cmdq_push(c->c.cmdq, &m.cmd);
         os_mutex_unlock(&c->lock);
         if (full) {
@@ -1162,6 +1164,7 @@ static void trace_pump(Comm *c)
 void comm_pump(Comm *c)
 {
     trace_pump(c);
+    if (c->c.plog) plog_flush(c->c.plog, os_now_us(), 0); /* step 43: one transaction per second */
     Ev e;
     while (!evr_pop(c->c.events, &e)) {
         uint64_t ts = os_wall_ms();
@@ -1174,6 +1177,7 @@ void comm_pump(Comm *c)
                 if (c->cl[i].conn && c->cl[i].id == e.client) send_conn(c->cl[i].conn, msg_res(&e));
             break;
         case EV_MACHINE:
+            if (c->c.plog) plog_state(c->c.plog, ts, pack_state_name((PackState)e.state), ""); /* step 43: written when it changes */
             c->state = e.state;
             c->mode = e.mode;
             memcpy(c->prog, e.prog, 9);
@@ -1188,7 +1192,16 @@ void comm_pump(Comm *c)
                 if (ra) ra->since = ts;
             }
             broadcast(c, msg_alarm(ts, &e, time));
+            if (c->c.plog) plog_alarm(c->c.plog, ts, ACT_NAMES[e.act % 5], e.code, e.text, e.priority, e.by); /* step 43 */
             break;
+        case EV_PART: { /* step 43: one part → production.db (recipe, operator, the traceability values now) */
+            if (!c->c.plog) break;
+            char recipe[48] = "";
+            if (c->c.recipe && c->c.recipe->set) snprintf(recipe, sizeof recipe, "%s v%d", c->c.recipe->id, (int)c->c.recipe->version);
+            /* the events are taken with c->lock held: operator_ (written under it in on_data) can be read here */
+            plog_part(c->c.plog, ts, e.msg, e.ok, e.val, recipe, c->operator_, c->c.db, vtri_read(c->c.values));
+            break;
+        }
         case EV_STEP:
             if (e.flow < FLOW_MAX) c->step_pending[e.flow] = e.pc;
             break;

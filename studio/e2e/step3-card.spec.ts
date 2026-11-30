@@ -39,10 +39,14 @@ test('UI-3.4 cards in a row are 16 px apart', async ({ page }) => {
   expect(Math.round((b?.x ?? 0) - ((a?.x ?? 0) + (a?.width ?? 0)))).toBe(16)
 })
 
-test('UI-3.5 empty screens are full-height cards', async ({ page }) => {
-  await page.locator('.rail-item', { hasText: 'Data' }).click() // N01 has content since step 12, N03 since step 16, N04 since step 38, N05 since step 39, N06 since step 40, N08 since step 42
-  const card = page.locator('.content > .card')
-  await expect(card).toHaveClass(/card-fill/)
-  const [content, c] = [await page.locator('.content').boundingBox(), await card.boundingBox()]
-  expect(Math.round((c?.height ?? 0) + 32)).toBe(Math.round(content?.height ?? 0)) // 16 px padding top + bottom
+test('UI-3.5 empty screens are full-height cards — since step 43 no rail screen is empty any more', async ({ page }) => {
+  // N01 has content since step 12, N03 since 16, N04 since 38, N05 since 39, N06 since 40, N08 since 42, N09 since 43.
+  // The full-height placeholder card itself stays covered by card.test.tsx ('can fill the parent height').
+  const items = page.locator('.rail-item')
+  const n = await items.count()
+  expect(n).toBeGreaterThan(9)
+  for (let i = 0; i < n; i++) {
+    await items.nth(i).click()
+    await expect(page.locator('.content > .card.card-fill')).toHaveCount(0)
+  }
 })

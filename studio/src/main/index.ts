@@ -5,8 +5,8 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
 import { z } from 'zod'
-import { writeFile } from 'node:fs/promises'
-import { basename, join as joinPath } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join as joinPath } from 'node:path'
 import {
   IPC,
   type AppInfo,
@@ -16,8 +16,15 @@ import {
   type ProjectOpenResult,
   type ProgramFile,
   type ProjectSaveResult,
-  type TagFile
+  type TagFile,
+  type DataInfo,
+  type DataReportResult,
+  type DataWidgetsResult
 } from '@shared/ipc'
+import { prodConfigOf, widgetProblem, windowsOf, type Dashboard, type ProdConfig, type WidgetSpec, type Window } from '@shared/production'
+import { DataService } from './data/data-service'
+import { reportWorkbook } from './data/report-xlsx'
+import dataWorkerPath from './data/data-worker?modulePath'
 import { RuntimeBridge } from './runtime/bridge'
 import { sendTo } from './window-send'
 import { openProject, saveRt, saveTags, saveProgram, saveRecipe } from './project/store'
@@ -38,6 +45,18 @@ let win: BrowserWindow | null = null
 const bridge = new RuntimeBridge(RUNTIME_URL)
 // step 41: the alarm history — opened when the app is ready (userData), fed by every alarm event of the runtime
 let alarmHistory: SqliteAlarmHistory | null = null
+/** step 43 · N09: the data worker (production.db + DuckDB), started on the first question */
+const data = new DataService(dataWorkerPath)
+const WidgetZ = z.object({
+  id: z.string().max(40),
+  title: z.string().max(80),
+  source: z.enum(['parts', 'states', 'alarms']),
+  fn: z.enum(['count', 'sum', 'avg', 'min', 'max']),
+  column: z.string().max(40).optional(),
+  group: z.enum(['hour', 'day', 'shift', 'recipe', 'result', 'operator', 'flow', 'state', 'code', 'priority']),
+  chart: z.enum(['bar', 'line', 'pie', 'table'])
+})
+const DashboardZ = z.object({ schema: z.literal('spm.dashboards/1'), widgets: z.array(WidgetZ).max(24) })
 /** folder of the open project; only main knows it, so the screens can never write elsewhere */
 let projectDir: string | null = null
 
@@ -248,6 +267,100 @@ function registerIpc(): void {
       return { ok: false, errors: [`could not write ${file}: ${(err as Error).message}`] }
     }
   })
+  // step 43 · N09 Data: production.db of the open project (spm_rt writes it), read and analysed in the data worker
+  const dataInfoOf = async (): Promise<DataInfo & { file?: string; cfg?: ProdConfig }> => {
+    const none = { windows: [], idealCycleMs: null, shifts: [], db: '', record: [] }
+    if (!projectDir) return { ok: false, why: 'Open a project to see its production data', ...none }
+    let cfg: ProdConfig
+    try {
+      cfg = prodConfigOf(JSON.parse(await readFile(joinPath(projectDir, 'config.json'), 'utf8')))
+    } catch {
+      cfg = prodConfigOf({})
+    }
+    const file = isAbsolute(cfg.db) ? cfg.db : joinPath(projectDir, cfg.db)
+    const base = { windows: windowsOf(cfg.shifts, Date.now()), idealCycleMs: cfg.idealCycleMs, shifts: cfg.shifts, db: cfg.db, record: cfg.record, file, cfg }
+    if (!cfg.enabled) return { ok: false, why: 'The production log is off (config.json: production.enabled false)', ...base }
+    return { ok: true, ...base }
+  }
+  const WindowQ = z.object({ window: z.string().max(16), recipe: z.string().max(64).optional() })
+  const winOf = (info: DataInfo, key: string): Window | undefined => info.windows.find((w) => w.key === key)
+  ipcMain.handle(IPC.dataInfo, async (e): Promise<DataInfo> => {
+    if (!trusted(e)) return { ok: false, why: 'DENIED', windows: [], idealCycleMs: null, shifts: [], db: '', record: [] }
+    const all = await dataInfoOf()
+    return { ok: all.ok, why: all.why, windows: all.windows, idealCycleMs: all.idealCycleMs, shifts: all.shifts, db: all.db, record: all.record }
+  })
+  const reportOf = async (payload: unknown): Promise<DataReportResult> => {
+    const p = WindowQ.safeParse(payload)
+    if (!p.success) return { ok: false, why: 'BAD_REQUEST' }
+    const info = await dataInfoOf()
+    if (!info.ok || !info.file) return { ok: false, why: info.why ?? 'no production log' }
+    const win = winOf(info, p.data.window)
+    if (!win) return { ok: false, why: `no window "${p.data.window}"` }
+    const r = await data.ask({ kind: 'report', file: info.file, win, now: Date.now(), idealMs: info.idealCycleMs, recipe: p.data.recipe ?? '' })
+    return r.ok && 'report' in r ? { ok: true, report: r.report } : { ok: false, why: r.ok ? 'unexpected answer' : r.why }
+  }
+  ipcMain.handle(IPC.dataReport, async (e, payload: unknown): Promise<DataReportResult> => (trusted(e) ? reportOf(payload) : { ok: false, why: 'DENIED' }))
+  ipcMain.handle(IPC.dataWidgets, async (e, payload: unknown): Promise<DataWidgetsResult> => {
+    if (!trusted(e)) return { ok: false, why: 'DENIED' }
+    const p = z.object({ window: z.string().max(16), widgets: z.array(WidgetZ).max(24) }).safeParse(payload)
+    if (!p.success) return { ok: false, why: 'BAD_REQUEST' }
+    const info = await dataInfoOf()
+    if (!info.ok || !info.file) return { ok: false, why: info.why ?? 'no production log' }
+    const win = winOf(info, p.data.window)
+    if (!win) return { ok: false, why: `no window "${p.data.window}"` }
+    const bad = p.data.widgets.map(widgetProblem).find(Boolean)
+    if (bad) return { ok: false, why: bad }
+    const r = await data.ask({ kind: 'widgets', file: info.file, win, now: Date.now(), widgets: p.data.widgets, shifts: info.shifts })
+    return r.ok && 'rows' in r ? { ok: true, rows: r.rows } : { ok: false, why: r.ok ? 'unexpected answer' : r.why }
+  })
+  ipcMain.handle(IPC.dataDashboards, async (e): Promise<Dashboard> => {
+    const empty: Dashboard = { schema: 'spm.dashboards/1', widgets: [] }
+    if (!trusted(e) || !projectDir) return empty
+    try {
+      const d = DashboardZ.safeParse(JSON.parse(await readFile(joinPath(projectDir, 'dashboards.json'), 'utf8')))
+      return d.success ? (d.data as Dashboard) : empty
+    } catch {
+      return empty
+    }
+  })
+  ipcMain.handle(IPC.dataSaveDashboards, async (e, payload: unknown): Promise<{ ok: true } | { ok: false; errors: string[] }> => {
+    if (!trusted(e)) return { ok: false, errors: ['DENIED'] }
+    if (!projectDir) return { ok: false, errors: ['no project is open'] }
+    const d = DashboardZ.safeParse(payload)
+    if (!d.success) return { ok: false, errors: ['BAD_REQUEST: ' + (d.error.issues[0]?.message ?? '')] }
+    const bad = (d.data.widgets as WidgetSpec[]).map(widgetProblem).find(Boolean)
+    if (bad) return { ok: false, errors: [bad] }
+    try {
+      await writeFile(joinPath(projectDir, 'dashboards.json'), JSON.stringify(d.data, null, 2) + '\n', 'utf8')
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, errors: [(err as Error).message] }
+    }
+  })
+  ipcMain.handle(IPC.dataExport, async (e, payload: unknown): Promise<ProjectExportResult> => {
+    if (!trusted(e) || !win) return { ok: false, errors: ['DENIED'] }
+    const p = WindowQ.extend({ user: z.string().max(48) }).safeParse(payload)
+    if (!p.success) return { ok: false, errors: ['BAD_REQUEST'] }
+    const r = await reportOf(p.data)
+    if (!r.ok) return { ok: false, errors: [r.why] }
+    const stamp = new Date(r.report.window.from)
+    const day = `${stamp.getFullYear()}-${String(stamp.getMonth() + 1).padStart(2, '0')}-${String(stamp.getDate()).padStart(2, '0')}`
+    const what = r.report.window.key === 'shift' || r.report.window.key === 'prev' ? r.report.window.label.split(' · ')[0]!.replace(' ', '-') : r.report.window.label.replace(/\s+/g, '-')
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Export report',
+      defaultPath: joinPath(projectDir ?? app.getPath('documents'), `report-${day}-${what}.xlsx`),
+      filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }]
+    })
+    if (pick.canceled || !pick.filePath) return { ok: false, cancelled: true, errors: [] }
+    const file = /\.xlsx$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.xlsx'
+    try {
+      await writeFile(file, await reportWorkbook(r.report, basename(projectDir ?? 'project'), p.data.user))
+      return { ok: true, file }
+    } catch (err) {
+      return { ok: false, errors: [`could not write ${file}: ${(err as Error).message}`] }
+    }
+  })
+
   // step 42 · N08 Export CSV: the screen makes the text, main asks where and writes it (the screens never pass a path)
   const CsvArgs = z.object({ name: z.string().regex(/^[\w.-]{1,80}$/), text: z.string().max(64 * 1024 * 1024) })
   ipcMain.handle(IPC.saveCsv, async (e, payload: unknown): Promise<ProjectExportResult> => {
@@ -316,6 +429,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   bridge.stop()
   alarmHistory?.close()
+  void data.close()
   alarmHistory = null
 })
 

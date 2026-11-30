@@ -29,7 +29,8 @@ static int str_in(const cJSON *o, const char *key, char *out, size_t cap, const 
     return 0;
 }
 
-static const char *CFG_KEYS[] = {"schema", "card", "cycle_us", "spin_us", "cpu", "tags", "program", "log", "ws_port", "stats_s", "sim", NULL};
+static const char *CFG_KEYS[] = {"schema", "card", "cycle_us", "spin_us", "cpu", "tags", "program", "log", "ws_port", "stats_s", "sim", "production", NULL};
+static const char *PROD_KEYS[] = {"enabled", "db", "part_flow", "ng_tag", "record", "ideal_cycle_ms", "shifts", NULL};
 
 int cfg_load(const char *path, RtConfig *cfg, Err *e)
 {
@@ -42,6 +43,8 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
     cfg->ws_port = 7600;
     cfg->stats_s = 10;
     cfg->sim_cyl_ms = 200;
+    cfg->prod_on = 1;
+    char pdb[SPM_PATH_MAX] = "data/production.db";
     char tags[SPM_PATH_MAX] = "tags.json", prog[SPM_PATH_MAX] = "program.rt.json", log[SPM_PATH_MAX] = "logs/spm_rt.log";
 
     Arena a;
@@ -94,6 +97,42 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
         if (!rc && demo && !cJSON_IsBool(demo)) rc = err_set(e, 1, "%s: \"sim.demo_alarms\" must be true or false", path);
         if (!rc) cfg->sim_demo_alarms = (uint8_t)cJSON_IsTrue(demo);
     }
+    if (!rc) { /* step 43: the production logger (N09); ideal_cycle_ms and shifts are the studio's, checked here too */
+        const cJSON *pr = cJSON_GetObjectItemCaseSensitive(root, "production");
+        if (pr && !cJSON_IsObject(pr)) rc = err_set(e, 1, "%s: \"production\" must be an object", path);
+        for (const cJSON *it = pr ? pr->child : NULL; !rc && it; it = it->next) {
+            int known = 0;
+            for (int i = 0; PROD_KEYS[i]; i++) known |= str_eq(it->string, PROD_KEYS[i]);
+            if (!known) rc = err_set(e, 1, "%s: unknown setting \"production.%s\"", path, it->string);
+        }
+        const cJSON *on = pr ? cJSON_GetObjectItemCaseSensitive(pr, "enabled") : NULL;
+        if (!rc && on && !cJSON_IsBool(on)) rc = err_set(e, 1, "%s: \"production.enabled\" must be true or false", path);
+        if (!rc && on) cfg->prod_on = (uint8_t)cJSON_IsTrue(on);
+        if (!rc && pr) rc = str_in(pr, "db", pdb, sizeof pdb, path, e);
+        if (!rc && pr) rc = str_in(pr, "part_flow", cfg->prod_flow, sizeof cfg->prod_flow, path, e);
+        if (!rc && pr) rc = str_in(pr, "ng_tag", cfg->prod_ng, sizeof cfg->prod_ng, path, e);
+        d = 0;
+        if (!rc && pr) rc = num_in(pr, "ideal_cycle_ms", 1, 3600000, &d, path, e);
+        const cJSON *rec = pr ? cJSON_GetObjectItemCaseSensitive(pr, "record") : NULL;
+        if (!rc && rec && (!cJSON_IsArray(rec) || cJSON_GetArraySize(rec) > 8))
+            rc = err_set(e, 1, "%s: \"production.record\" must be a list of up to 8 tag names", path);
+        for (const cJSON *it = rec ? rec->child : NULL; !rc && it; it = it->next) {
+            if (!cJSON_IsString(it) || !it->valuestring[0] || strlen(it->valuestring) >= 48)
+                rc = err_set(e, 1, "%s: \"production.record\" must be a list of up to 8 tag names", path);
+            else snprintf(cfg->prod_record[cfg->prod_n_record++], 48, "%s", it->valuestring);
+        }
+        const cJSON *sh = pr ? cJSON_GetObjectItemCaseSensitive(pr, "shifts") : NULL;
+        if (!rc && sh && (!cJSON_IsArray(sh) || cJSON_GetArraySize(sh) < 1 || cJSON_GetArraySize(sh) > 4))
+            rc = err_set(e, 1, "%s: \"production.shifts\" must be a list of 1 … 4 shifts", path);
+        for (const cJSON *it = sh ? sh->child : NULL; !rc && it; it = it->next) {
+            const cJSON *n = cJSON_GetObjectItemCaseSensitive(it, "name"), *st = cJSON_GetObjectItemCaseSensitive(it, "start");
+            unsigned hh = 99, mm = 99;
+            char tail = 0;
+            if (!cJSON_IsString(n) || !n->valuestring[0] || !cJSON_IsString(st) || sscanf(st->valuestring, "%2u:%2u%c", &hh, &mm, &tail) != 2 ||
+                hh > 23 || mm > 59)
+                rc = err_set(e, 1, "%s: each of \"production.shifts\" is { \"name\": \"A\", \"start\": \"06:00\" }", path);
+        }
+    }
     if (!rc && cfg->spin_us >= cfg->cycle_us) rc = err_set(e, 1, "%s: \"spin_us\" (%u) must be less than \"cycle_us\" (%u)", path, cfg->spin_us, cfg->cycle_us);
     if (!rc && !str_eq(cfg->card, "sim"))
         rc = err_set(e, 1, "%s: card \"%s\" is not in this runtime yet (only \"sim\")", path, cfg->card);
@@ -101,6 +140,7 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
         os_join(cfg->dir, tags, cfg->tags_path, sizeof cfg->tags_path);
         os_join(cfg->dir, prog, cfg->program_path, sizeof cfg->program_path);
         os_join(cfg->dir, log, cfg->log_path, sizeof cfg->log_path);
+        os_join(cfg->dir, pdb, cfg->prod_db, sizeof cfg->prod_db);
     }
     cJSON_Delete(root);
     arena_free(&a);

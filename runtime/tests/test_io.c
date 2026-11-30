@@ -262,7 +262,7 @@ static void test_U38_6_force_over_the_websocket_evt_force_audit_line_list_on_con
     machine_bind(&m, &db, &card);
     remove("audit_test.log");
     volatile uint32_t cmax = 1000;
-    CommConf cc = {17601, "0.4.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, "audit_test.log", NULL, NULL, NULL};
+    CommConf cc = {17601, "0.4.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, "audit_test.log", NULL, NULL, NULL, NULL};
     Comm *cm = comm_start(&cc, &e);
     TEST_ASSERT_NOT_NULL_MESSAGE(cm, e.msg);
     os_mutex_init(&g_rx_lock);

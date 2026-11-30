@@ -71,7 +71,7 @@ export function Header(): React.JSX.Element {
         {COMMANDS.map((c) => {
           const v = commandView(c, ctx)
           return (
-            <button key={c} disabled={!v.enabled} title={v.why} onClick={() => void runtimeCommand(c)}>
+            <button key={c} disabled={!v.enabled} title={v.why} onClick={() => void runtimeCommand(c, { user: userName })}>
               <Icon name={c} /> {LABEL[c]}
             </button>
           )

@@ -20,7 +20,13 @@ export const IPC = {
   projectBuild: 'project:build', // renderer → main (invoke): compile the saved program → program.rt.json, optionally download (step 34)
   projectSaveRecipe: 'project:save-recipe', // renderer → main (invoke): check + write recipes/<id>.json (step 40)
   alarmHistory: 'alarms:history', // renderer → main (invoke): the alarm history, newest first (step 41)
-  alarmTop: 'alarms:top' // renderer → main (invoke): Top 10 of the last days (step 41)
+  alarmTop: 'alarms:top', // renderer → main (invoke): Top 10 of the last days (step 41)
+  dataInfo: 'data:info', // step 43 · N09: the production settings and the windows of the open project
+  dataReport: 'data:report', // step 43: the report of a window (data worker: production.db + DuckDB)
+  dataWidgets: 'data:widgets', // step 43: the dashboard's widgets of a window
+  dataDashboards: 'data:dashboards', // step 43: dashboards.json of the project
+  dataSaveDashboards: 'data:save-dashboards',
+  dataExport: 'data:export' // step 43: the shift report as .xlsx (save dialog)
 } as const
 
 export interface AppInfo {
@@ -151,10 +157,35 @@ export interface StudioApi {
     /** step 40: writes recipes/<id>.json of the open project (schema + the values against tags.json) */
     saveRecipe(recipe: import('./recipes').RecipeFile): Promise<ProjectSaveResult>
   }
+  /** step 43 · N09 Data: production log, OEE, dashboards, the shift report */
+  data: DataApi
   /** step 42: Export CSV — main asks where (save dialog, the project folder first) and writes the text */
   saveCsv(name: string, text: string): Promise<ProjectExportResult>
   /** step 41: the alarm history (SQLite in main, memory in the browser simulator) */
   alarms: import('./alarm-history').AlarmHistoryApi
   /** File menu (Ctrl+O, Ctrl+S) */
   onMenu(cb: (cmd: MenuCommand) => void): () => void
+}
+
+// ------------------------------------------------------------------ step 43 · N09 Data
+export interface DataInfo {
+  ok: boolean
+  /** why there is nothing (no project, no production log yet …) */
+  why?: string
+  windows: import('./production').Window[]
+  idealCycleMs: number | null
+  shifts: import('./production').ShiftDef[]
+  /** production.db, relative to the project (shown) */
+  db: string
+  record: string[]
+}
+export type DataReportResult = { ok: true; report: import('./production').Report } | { ok: false; why: string }
+export type DataWidgetsResult = { ok: true; rows: import('./production').WidgetRow[][] } | { ok: false; why: string }
+export interface DataApi {
+  info(): Promise<DataInfo>
+  report(q: { window: string; recipe?: string }): Promise<DataReportResult>
+  widgets(q: { window: string; widgets: import('./production').WidgetSpec[] }): Promise<DataWidgetsResult>
+  dashboards(): Promise<import('./production').Dashboard>
+  saveDashboards(d: import('./production').Dashboard): Promise<{ ok: true } | { ok: false; errors: string[] }>
+  exportReport(q: { window: string; recipe?: string; user: string }): Promise<ProjectExportResult>
 }

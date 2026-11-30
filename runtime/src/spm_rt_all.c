@@ -11,4 +11,5 @@
 #include "feat/machine.c"
 #include "feat/motion.c"
 #include "feat/trace.c"
+#include "feat/plog.c"
 #include "feat/comm.c"

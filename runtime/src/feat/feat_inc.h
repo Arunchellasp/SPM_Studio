@@ -151,7 +151,8 @@ int cmdq_pop(CmdQueue *q, Cmd *c);        /* RT side; 0 = got one */
 
 /* RT → comm: events and answers, one producer (RT) and one consumer (the pump). Events are never dropped
  * on purpose: 4096 entries; if it is ever full the event is counted in 'lost' (design 'Comm thread'). */
-typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE, EV_TEACH, EV_RECIPE } EvType;
+typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE, EV_TEACH, EV_RECIPE, EV_PART } EvType;
+/* step 43 · EV_PART: the part flow reached END — flow, val = the cycle time (ms, from its Start), ok = 1 good / 0 NG */
 /* step 38: what an EV_FORCE says happened to an I/O tag — each one is an audit line */
 typedef enum ForceAct { FA_FORCE, FA_UNFORCE, FA_SIMULATE } ForceAct;
 typedef struct Ev {
@@ -225,6 +226,7 @@ typedef struct FlowInst {
     uint8_t state;   /* FlowState */
     uint64_t t_step; /* µs when the step began */
     uint32_t cycles; /* END reached since the last Reset / Download */
+    uint64_t t_cycle; /* step 43: µs when this cycle passed Start — END − this = the part's cycle time */
 } FlowInst;
 
 typedef struct AxisRt {
@@ -254,6 +256,8 @@ typedef struct Machine {
     uint64_t t_w0310, t_w0310_clear, t_e1202; /* demo timers, µs; 0 = off */
     uint64_t t_flood_clear; uint8_t n_flood;  /* step 41: the SimCard flood test — its alarms clear after 60 s */
     struct Trace *trace;                      /* step 42: the trace the RT cycle samples (NULL = none) */
+    char part_flow[48];                       /* step 43: END of this flow is a part ("" = the first flow) */
+    int32_t ng_tag;                           /* step 43: BOOL tag TRUE at END = NG, -1 = every part OK */
 } Machine;
 void machine_init(Machine *m, EvRing *out, int demo);
 void machine_bind(Machine *m, TagDB *db, Card *card); /* step 37: the flows' tags and card */
@@ -299,6 +303,30 @@ void trace_sample(Machine *m, uint64_t now_us, uint32_t dt_us); /* RT, every cyc
 int trace_pop(TraceRing *r, TraceSample *s);                    /* pump; 0 = got one */
 /* one binary frame of count samples (same gen and n): its size, or 0 if cap is too small */
 size_t trace_frame(const TraceSample *s, uint32_t count, uint32_t dropped, uint8_t *out, size_t cap);
+
+/* ================================================================ step 43 · the production logger (plog.c, N09)
+ * production.db: parts (one per END of the part flow), states (the machine's PackML states, OFF when spm_rt was not
+ * running), alarms — written on the comm side, one transaction per second; the studio reads it at the same time. */
+struct sqlite3;
+struct sqlite3_stmt;
+typedef struct Plog {
+    struct sqlite3 *db; /* NULL = no logger (production.enabled false, or it could not open) */
+    struct sqlite3_stmt *ins_part, *ins_state, *ins_alarm, *set_last;
+    void (*log)(const char *fmt, ...);
+    char path[SPM_PATH_MAX];
+    char state[16];   /* the last state written (a state is written when it changes) */
+    uint16_t rec[8];  /* production.record: tag ids */
+    uint8_t n_rec;
+    uint8_t in_tx, failed;
+    uint64_t commit_us, last_ts;
+    uint32_t parts; /* written since start */
+} Plog;
+int plog_open(Plog *p, const char *path, const TagDB *db, const RtConfig *cfg, void (*log)(const char *fmt, ...), Err *e);
+void plog_part(Plog *p, uint64_t ts, const char *flow, int ok, double cycle_ms, const char *recipe, const char *op, const TagDB *db, const Value *v);
+void plog_state(Plog *p, uint64_t ts, const char *state, const char *by);
+void plog_alarm(Plog *p, uint64_t ts, const char *act, const char *code, const char *text, int priority, const char *by);
+void plog_flush(Plog *p, uint64_t now_us, int force); /* commit when a second has passed (or force) */
+void plog_close(Plog *p, uint64_t ts);                /* ts: write OFF at it (0 = no) */
 
 /* ================================================================ step 36 · messages (schemas/message.schema.json) */
 typedef enum MsgKind { MSG_IGNORE, MSG_PING, MSG_CMD, MSG_BAD_CMD } MsgKind;
@@ -388,6 +416,7 @@ typedef struct CommConf {
     PointBook *points;      /* step 39: taught points (the comm side owns it after start) */
     RecipeActive *recipe;   /* step 40: the loaded recipe (the comm side owns it after start) */
     TraceRing *trace;       /* step 42: samples to send as binary frames (NULL = no trace) */
+    Plog *plog;             /* step 43: the production logger (NULL = none) */
 } CommConf;
 Comm *comm_start(const CommConf *c, Err *e); /* listens on 127.0.0.1:port */
 void comm_pump(Comm *c);                     /* main thread, every few ms: events out, state frames at 20 Hz */

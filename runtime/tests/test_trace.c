@@ -306,7 +306,7 @@ static void test_U42_5_link_decode_res_gen_binary_frames_stop_on_last_close(void
     tr.ring = &ring;
     mm.trace = &tr;
     volatile uint32_t cmax = 1000;
-    CommConf cc = {17642, "0.8.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, NULL, NULL, NULL, &ring};
+    CommConf cc = {17642, "0.8.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, NULL, NULL, NULL, &ring, NULL};
     Comm *cm = comm_start(&cc, &e);
     TEST_ASSERT_NOT_NULL_MESSAGE(cm, e.msg);
     char err[256] = "";

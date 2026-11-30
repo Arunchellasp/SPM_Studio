@@ -256,6 +256,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_recipe.c"
 #include "test_alarm.c"
 #include "test_trace.c"
+#include "test_plog.c"
 
 int main(void)
 {
@@ -315,5 +316,9 @@ int main(void)
     RUN_TEST(test_U42_3_full_ring_drops_counted_gap_visible_binary_frame);
     RUN_TEST(test_U42_4_trace_start_numbers_restarts_refuses_a_missing_flow_stop_stops);
     RUN_TEST(test_U42_5_link_decode_res_gen_binary_frames_stop_on_last_close);
+    RUN_TEST(test_U43_1_config_production_defaults_and_refusals);
+    RUN_TEST(test_U43_2_end_of_the_part_flow_is_one_part_with_cycle_time_and_ng);
+    RUN_TEST(test_U43_3_production_db_tables_rows_commit_per_second_off_rows);
+    RUN_TEST(test_U43_4_the_comm_side_writes_operator_and_recipe);
     return UNITY_END();
 }

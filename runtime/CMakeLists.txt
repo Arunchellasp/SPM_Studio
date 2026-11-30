@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spm_rt VERSION 0.8.0 LANGUAGES C)
+project(spm_rt VERSION 0.9.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -20,6 +20,16 @@ else()
   target_link_libraries(civetweb PUBLIC Threads::Threads)
 endif()
 
+# step 43: SQLite (public domain amalgamation) — the production logger writes production.db
+add_library(sqlite3 STATIC third_party/sqlite3/sqlite3.c)
+target_include_directories(sqlite3 PUBLIC third_party/sqlite3)
+target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_DQS=0 SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0
+                           SQLITE_DEFAULT_WAL_SYNCHRONOUS=1)
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  target_link_libraries(sqlite3 PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+endif()
+
 # our code: warnings are errors (design: -Wall -Werror)
 function(spm_strict target)
   if(MSVC)
@@ -30,7 +40,7 @@ function(spm_strict target)
 endfunction()
 
 function(spm_libs target)
-  target_link_libraries(${target} PRIVATE cjson civetweb)
+  target_link_libraries(${target} PRIVATE cjson civetweb sqlite3)
   if(NOT WIN32)
     target_compile_definitions(${target} PRIVATE _GNU_SOURCE) # before any header: CPU affinity, clock_nanosleep
   endif()

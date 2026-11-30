@@ -21,6 +21,13 @@ typedef struct RtConfig {
     uint32_t stats_s;                /* a stats line every N s, default 10 */
     uint32_t sim_cyl_ms;             /* SimCard: cylinder sensors follow the valve after N ms, default 200 */
     uint8_t sim_demo_alarms;         /* SimCard: the mock runtime's alarm demo (W0310, E1202), default off */
+    /* step 43 · "production": the logger of N09 (production.db); the studio reads ideal_cycle_ms and shifts too */
+    uint8_t prod_on;                 /* "enabled", default true */
+    char prod_db[SPM_PATH_MAX];      /* default data/production.db (absolute after load) */
+    char prod_flow[48];              /* the flow whose END is a part, default "" = the first flow */
+    char prod_ng[48];                /* a BOOL tag: TRUE at END = the part is NG; default "" = every part OK */
+    char prod_record[8][48];         /* tags whose values are kept with each part (traceability), up to 8 */
+    uint8_t prod_n_record;
 } RtConfig;
 int cfg_load(const char *path, RtConfig *cfg, Err *e);
 
