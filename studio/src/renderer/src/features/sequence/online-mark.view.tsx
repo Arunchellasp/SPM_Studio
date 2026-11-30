@@ -22,7 +22,9 @@ export function useOnlineView(): OnlineView {
   const links = useSequence((s) => s.edges.length)
   const flowName = useSequence((s) => s.flows[s.active]?.name ?? '')
   const dirty = useProgramDirty()
-  const v = onlineView({ link, prog, rt, flowName, pc, values, tags: tags ?? [], nodes, links, dirty })
+  const forces = useLive((s) => s.forces)
+  const forced = useMemo(() => new Set(Object.keys(forces).map(Number)), [forces])
+  const v = onlineView({ link, prog, rt, flowName, pc, values, tags: tags ?? [], nodes, links, dirty, forced })
   // state frames come 20 times a second: keep the same object while nothing visible changed (no re-render of every node)
   const key = JSON.stringify(v)
   // eslint-disable-next-line react-hooks/exhaustive-deps

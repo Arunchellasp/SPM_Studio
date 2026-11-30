@@ -170,6 +170,15 @@ void os_clock_text(uint64_t wall_ms, char out[9])
     localtime_s(&tm, &s);
     snprintf(out, 9, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
+void os_stamp_text(uint64_t wall_ms, char out[24])
+{
+    time_t s = (time_t)(wall_ms / 1000u);
+    struct tm tm;
+    localtime_s(&tm, &s);
+    snprintf(out, 24, "%04u-%02u-%02u %02u:%02u:%02u.%03u", (unsigned)(tm.tm_year + 1900) % 10000u, (unsigned)(tm.tm_mon + 1) % 100u,
+             (unsigned)tm.tm_mday % 100u, (unsigned)tm.tm_hour % 100u, (unsigned)tm.tm_min % 100u, (unsigned)tm.tm_sec % 100u,
+             (unsigned)(wall_ms % 1000u));
+}
 int os_mutex_init(OsMutex *m)
 {
     CRITICAL_SECTION *cs = (CRITICAL_SECTION *)malloc(sizeof *cs);
@@ -200,6 +209,15 @@ void os_clock_text(uint64_t wall_ms, char out[9])
     struct tm tm;
     localtime_r(&s, &tm);
     snprintf(out, 9, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+void os_stamp_text(uint64_t wall_ms, char out[24])
+{
+    time_t s = (time_t)(wall_ms / 1000u);
+    struct tm tm;
+    localtime_r(&s, &tm);
+    snprintf(out, 24, "%04u-%02u-%02u %02u:%02u:%02u.%03u", (unsigned)(tm.tm_year + 1900) % 10000u, (unsigned)(tm.tm_mon + 1) % 100u,
+             (unsigned)tm.tm_mday % 100u, (unsigned)tm.tm_hour % 100u, (unsigned)tm.tm_min % 100u, (unsigned)tm.tm_sec % 100u,
+             (unsigned)(wall_ms % 1000u));
 }
 int os_mutex_init(OsMutex *m)
 {

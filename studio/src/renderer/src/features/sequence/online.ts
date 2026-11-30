@@ -32,6 +32,8 @@ export interface OnlineInput {
   links: number
   /** the canvas has changes that are not saved (so not in the downloaded program) */
   dirty: boolean
+  /** step 38: forced tag ids — their values get ⓕ ('marked everywhere', Improved design › N04) */
+  forced?: ReadonlySet<number>
 }
 
 export interface OnlineView {
@@ -79,7 +81,12 @@ export function onlineView(i: OnlineInput): OnlineView {
   for (const n of i.nodes) {
     const names = nodeTags(n)
     if (names.length)
-      live[n.id] = names.map((name) => `${name} = ${show(ids.has(name) ? i.values[String(ids.get(name))] : undefined)}`).join(' · ')
+      live[n.id] = names
+        .map((name) => {
+          const id = ids.get(name)
+          return `${name} = ${show(id !== undefined ? i.values[String(id)] : undefined)}${id !== undefined && i.forced?.has(id) ? ' ⓕ' : ''}`
+        })
+        .join(' · ')
   }
   const active = activeNode(i.rt, i.flowName, i.pc)
   const f = i.rt.flows.find((x) => x.name === i.flowName)

@@ -70,6 +70,7 @@ typedef struct Tag {
     IoAddr addr;
     float k, o;    /* scale: eng = raw * k + o */
     Value v, prev; /* current and previous cycle value */
+    Value force;   /* step 38: the forced value while F_FORCED (inputs: what the program sees; outputs: what the card gets) */
     uint32_t t_change;
     int32_t io; /* index in the card's process image (io_map_bind); -1 = not I/O */
     const char *name; /* names only at load and in messages — the cycle uses ids */

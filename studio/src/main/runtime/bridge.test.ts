@@ -126,6 +126,34 @@ describe('RuntimeBridge', () => {
     ])
   })
 
+  it('U-38.15 the bridge also keeps the card and the forces for a window that loads later (step 38)', async () => {
+    server = null
+    const url = await new Promise<string>((resolve) => {
+      server = new WebSocketServer({ host: '127.0.0.1', port: 0 }, () =>
+        resolve(`ws://127.0.0.1:${(server!.address() as AddressInfo).port}`)
+      )
+      server.on('connection', (ws: WebSocket) => {
+        const evt = (e: object): void => ws.send(JSON.stringify({ t: 'evt', ts: 1, ...e }))
+        evt({ ev: 'hw', card: 'SimCard', sim: true })
+        evt({ ev: 'forces', list: [{ tag: 4, name: 'DO_A', value: true, by: 'A', time: '08:00:00' }] })
+        evt({ ev: 'force', tag: 11, name: 'DO_B', value: false, by: 'A', time: '08:00:01' })
+        evt({ ev: 'force', tag: 4, name: 'DO_A', value: null, by: 'A', time: '08:00:02' })
+        ws.on('message', (raw) => JSON.parse(raw.toString()).t === 'ping' && ws.send(JSON.stringify({ t: 'pong' })))
+      })
+    })
+    bridge = new RuntimeBridge(url)
+    const fourth = waitFor<void>((res) => {
+      let n = 0
+      bridge!.on('event', () => ++n === 4 && res())
+    })
+    bridge.start()
+    await fourth
+    expect(bridge.getReplay()).toEqual([
+      { t: 'evt', ts: 1, ev: 'hw', card: 'SimCard', sim: true },
+      { ev: 'forces', ts: 0, list: [{ tag: 11, name: 'DO_B', value: false, by: 'A', time: '08:00:01' }] }
+    ])
+  })
+
   it('U-34.6 a new connection starts clean: values and pc of the previous runtime are not kept (found on the PC)', async () => {
     const serve = (port: number, first: object): Promise<string> =>
       new Promise((resolve) => {

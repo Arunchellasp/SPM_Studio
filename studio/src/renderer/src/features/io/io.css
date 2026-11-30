@@ -1,0 +1,128 @@
+/* N04 I/O (Improved design › N04 at 1920 × 1080): Hardware tree 216 : channel area 854 of 1080 — proportions (step 9 rule) */
+.n04 {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 216fr) minmax(0, 854fr);
+  gap: var(--gap);
+}
+.n04-empty {
+  grid-column: 1 / -1;
+  max-width: 640px;
+}
+.n04-tree,
+.n04-main {
+  min-height: 0;
+  overflow: auto;
+}
+.n04-tree-list,
+.n04-tree-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.n04-tree-list ul {
+  padding-left: 18px;
+}
+.n04-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  padding: 4px 0 6px;
+}
+.n04-ok,
+.n04-off {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: var(--fs-sm);
+}
+.n04-ok {
+  color: var(--st-execute);
+}
+.n04-off {
+  color: var(--muted);
+}
+.n04-axes {
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: var(--fs-sm);
+}
+.n04-group {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.n04-group:hover {
+  background: var(--hover);
+}
+.n04-group:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.n04-group[aria-current='true'] {
+  background: var(--accent-lt);
+  color: var(--accent-text);
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.n04-used {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--fs-sm);
+}
+.n04-group-head {
+  margin: 12px 0 10px;
+  color: var(--muted);
+}
+.n04-hint {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.n04-none {
+  color: var(--muted);
+}
+/* the LED: ISA-101 — grey when off, a filled dot on a light green cell when ON (design: '● ON') */
+.n04-led {
+  display: inline-block;
+  min-width: 96px;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+.n04-led-on {
+  color: var(--text);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--st-execute) 16%, transparent);
+}
+.n04-acts {
+  display: inline-flex;
+  gap: 6px;
+}
+.n04-acts .btn {
+  min-width: 0;
+  padding: 0 10px;
+}
+.n04-diag-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+.n04-diag-head h4,
+.n04-diag-title {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.n04-diag-title {
+  margin-top: 20px;
+}

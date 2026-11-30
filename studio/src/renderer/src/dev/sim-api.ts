@@ -4,6 +4,8 @@
  * Behaves like tools/mock-runtime.mjs: 20 Hz state, step / mode events, start / stop / write.
  * Step 31: the link behaves like the bridge (same LINK timing): window.spmSim stops, hangs or starts
  * the simulated runtime, so the header's OFFLINE can be tried without Electron.
+ * Step 38: N04 I/O — inputs can be simulated (cmd write), I/O tags forced in Maintenance (shared/io-sim.ts, the same
+ * rules and words as spm_rt); evt hw + forces on connect, evt force / audit on every change.
  */
 import { makeSimProject } from './sim-project'
 import { PackMachine } from '@shared/packml-sim'
@@ -11,6 +13,8 @@ import { FlowRunner } from '@shared/flow-sim'
 import { verifyRt } from '@shared/compile'
 import type { RtFile } from '@shared/generated/rt'
 import { AlarmBook } from '@shared/alarm-sim'
+import { IoBook, isInputKind, type IoTag, type IoValue } from '@shared/io-sim'
+import demoTags from '../../../../../projects/demo/tags.json'
 import { DEMO_OVERVIEW } from '../fixtures/demo'
 import type { PackCommand, PackMode } from '@shared/packml'
 import { LINK, type CommandResult, type RuntimeEvent, type RuntimeState, type RuntimeStatus, type StudioApi } from '@shared/ipc'
@@ -40,6 +44,17 @@ export function installSimApi(): void {
   }
   let seq = 0
   let tick = 0
+  // step 38: the I/O the program does not drive — simulated sensors (cmd write) — and the forces over everything
+  const ioTags = (demoTags as { tags: IoTag[] }).tags
+  const ioVals = new Map<number, IoValue>()
+  const current = (id: number): IoValue | undefined => ioVals.get(id) ?? (runner?.values.get(id) as IoValue | undefined)
+  const io = new IoBook(
+    () => ioTags,
+    (e) => {
+      if (status.link === 'online' && runtime === 'running') emitEvent(e)
+    }
+  )
+  const hwEvt = (): RuntimeEvent => ({ ev: 'hw', ts: Date.now(), card: 'Simulator (browser)', sim: true })
 
   const status: RuntimeStatus = {
     link: 'online',
@@ -53,6 +68,7 @@ export function installSimApi(): void {
   // step 32: the same simulated PackML machine as the mock runtime
   const machine = new PackMachine((m) => {
     if (m.state === 'RESETTING') fresh() // Reset: every flow back to its Start
+    if (m.state === 'ABORTING') io.unforceAll('runtime', current, 'abort') // step 38: an abort leaves nothing forced
     if (status.link === 'online' && runtime === 'running') emitEvent(machineEvt())
   })
   const machineEvt = (): RuntimeEvent => ({ ev: 'machine', ts: Date.now(), ...machine.status, prog: rt ? rt.crc : null })
@@ -90,6 +106,8 @@ export function installSimApi(): void {
     setStatus({ link: 'online', lastError: undefined })
     emitEvent(machineEvt()) // like the mock runtime: the machine state on every new connection
     emitEvent({ ts: Date.now(), ...alarms.snapshot() }) // … and the whole alarm list
+    emitEvent(hwEvt()) // step 38: the card (N04's tree) and the forces
+    emitEvent(io.snapshot())
   }
   setInterval(() => {
     if (status.link === 'online' && runtime === 'running') lastPong = Date.now() // ping answered
@@ -124,7 +142,10 @@ export function installSimApi(): void {
     if (machine.running && runner) runner.tick(50)
     const state: RuntimeState = {
       seq: ++seq,
-      values: runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {},
+      values: io.apply({
+        ...Object.fromEntries([...ioVals].map(([id, v]) => [String(id), v])),
+        ...(runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
+      }),
       pc: runner ? Object.fromEntries(runner.pc.map((p, i) => [String(i), p])) : {}
     }
     stateCbs.forEach((cb) => cb(state))
@@ -142,8 +163,18 @@ export function installSimApi(): void {
       case 'stop':
       case 'reset':
         return machine.command(op as PackCommand)
-      case 'mode':
-        return machine.setMode(args.mode as PackMode)
+      case 'mode': {
+        const was = machine.status.mode
+        const r = machine.setMode(args.mode as PackMode)
+        if (r.ok && was === 'Maintenance' && args.mode !== 'Maintenance') io.unforceAll(args.user, current, 'leaving Maintenance') // step 38
+        return r
+      }
+      case 'force':
+        return io.force(args.tag, args.value, args.user, machine.status.mode, current(args.tag as number))
+      case 'unforce':
+        return io.unforce(args.tag, args.user, current(args.tag as number))
+      case 'unforce_all':
+        return io.unforceAll(args.user, current)
       case 'ack':
         return alarms.ack(args.code, args.user)
       case 'download': {
@@ -157,9 +188,16 @@ export function installSimApi(): void {
         return { ok: true, crc: rt.crc }
       }
       case 'write': {
-        if (!runner || !Number.isInteger(args.tag))
-          return { ok: false, err: 'UNKNOWN_TAG', msg: `no tag ${String(args.tag)} in the loaded program` }
-        runner.values.set(args.tag as number, args.value as number | boolean)
+        const id = args.tag as number
+        if (!Number.isInteger(id) || !ioTags[id]) return { ok: false, err: 'UNKNOWN_TAG', msg: `no tag ${String(args.tag)} in tags.json` }
+        const v = args.value as IoValue
+        if (isInputKind(ioTags[id]!.kind)) {
+          // step 38: a simulated sensor (the SimCard's process image in spm_rt) — audited
+          io.simulated(id, v, current(id) ?? (ioTags[id]!.kind === 'DI' ? false : 0), args.user)
+          ioVals.set(id, v)
+          runner?.values.delete(id) // the sensor now, not what a WAIT_DI last saw
+        } else if (runner) runner.values.set(id, v)
+        else ioVals.set(id, v)
         return { ok: true }
       }
       default:
@@ -187,7 +225,11 @@ export function installSimApi(): void {
       onStatus: (cb) => sub(statusCbs, cb, { ...status }),
       onState: (cb) => sub(stateCbs, cb),
       onEvent: (cb) => {
-        setTimeout(() => cb({ ts: Date.now(), ...alarms.snapshot() }), 0)
+        setTimeout(() => {
+          cb({ ts: Date.now(), ...alarms.snapshot() })
+          cb(hwEvt()) // step 38
+          cb(io.snapshot())
+        }, 0)
         return sub(eventCbs, cb, machineEvt())
       }
     },

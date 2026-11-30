@@ -194,7 +194,7 @@ int vtri_init(ValueTriple *t, uint16_t n, Arena *a)
 void vtri_publish(ValueTriple *t, const TagDB *db, const uint16_t *pc, uint8_t nf)
 {
     Value *b = t->buf[t->back];
-    for (uint16_t i = 0; i < t->n; i++) b[i] = db->t[i].v;
+    for (uint16_t i = 0; i < t->n; i++) b[i] = (db->t[i].flags & F_FORCED) ? db->t[i].force : db->t[i].v; /* the studio sees the forced value */
     t->nf[t->back] = nf;
     for (uint8_t i = 0; i < nf; i++) t->pc[t->back][i] = pc[i];
     t->back = os_atomic_xchg(&t->mid, t->back | VT_FRESH) & 3u;
@@ -282,6 +282,36 @@ static void emit_step(Machine *m, uint8_t flow, uint16_t pc)
     evr_push(m->out, &e);
 }
 
+/* ---------------------------------------------------------------- step 38: forces (N04 I/O) */
+static double val_num(const Tag *t, Value v) { return t->dtype == D_BOOL ? (double)(v.b ? 1 : 0) : t->dtype == D_REAL ? (double)v.f : (double)v.i; }
+static void emit_force(Machine *m, ForceAct act, uint16_t tag, double val, double was, const char *by, const char *why)
+{
+    Ev e;
+    memset(&e, 0, sizeof e);
+    e.type = EV_FORCE;
+    e.act = (uint8_t)act;
+    e.tag = tag;
+    e.is_bool = (uint8_t)(m->db->t[tag].dtype == D_BOOL);
+    e.val = val;
+    e.was = was;
+    snprintf(e.by, sizeof e.by, "%s", by && by[0] ? by : "unknown user");
+    if (why) snprintf(e.msg, sizeof e.msg, "%s", why);
+    evr_push(m->out, &e);
+}
+static int is_io(const Tag *t) { return t->io >= 0 && (t->kind == K_DI || t->kind == K_DO || t->kind == K_AI || t->kind == K_AO); }
+/* every force ends (leaving Maintenance, Abort): one unforce event each, so each is in the audit trail */
+static void unforce_all(Machine *m, const char *by, const char *why)
+{
+    for (uint16_t i = 0; m->db && m->n_forced && i < m->db->n; i++) {
+        Tag *t = &m->db->t[i];
+        if (!(t->flags & F_FORCED)) continue;
+        t->flags &= (uint16_t)~F_FORCED;
+        m->n_forced--;
+        emit_force(m, FA_UNFORCE, i, val_num(t, t->v), val_num(t, t->force), by, why);
+    }
+    m->n_forced = 0;
+}
+
 static void alarm_clear_if(Machine *m, const char *code)
 {
     if (alarm_find(&m->alarms, code)) emit_alarm(m, AL_CLEAR, code, NULL);
@@ -326,6 +356,7 @@ static void set_state(Machine *m, PackState s, uint64_t now)
     if (s == PS_STOPPED) alarm_clear_if(m, "E1202"); /* cleared by Reset after the abort */
     if (s == PS_RESETTING) flows_fresh(m, now);
     if (s == PS_HOLDING) flows_halt(m, 0);
+    if (s == PS_ABORTING && was != s) unforce_all(m, "runtime", "abort"); /* step 38: an abort leaves nothing forced */
     if ((s == PS_STOPPING || s == PS_ABORTING) && was != s) {
         flows_halt(m, 1);
         if (m->prog) /* "stop is instant": the flows run no further step after this cycle's command */
@@ -497,6 +528,7 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
             emit_res(m, c, 0, "MODE", why);
             return;
         }
+        if (m->mode == PM_MAINTENANCE && c->mode != PM_MAINTENANCE) unforce_all(m, c->user, "leaving Maintenance"); /* step 38 */
         m->mode = (PackMode)c->mode;
         emit_machine(m);
         if (m->state == PS_STOPPED) alarm_clear_if(m, "E1202");
@@ -563,11 +595,65 @@ void machine_cmd(Machine *m, const Cmd *c, uint64_t now, TagDB *db, Card *card)
                 card->di[t->io] = (uint8_t)((v.b ? 1 : 0) ^ ((t->flags & F_INVERT) ? 1 : 0));
             else
                 card->ai[t->io] = t->k != 0.0f ? ((float)c->value - t->o) / t->k : 0.0f;
+            emit_force(m, FA_SIMULATE, (uint16_t)c->tag, val_num(t, v), val_num(t, t->v), c->user, NULL); /* step 38: audited */
         } else
             t->v = v;
         emit_res(m, c, 1, NULL, NULL);
         return;
     }
+    case OP_FORCE:
+    case OP_UNFORCE: { /* step 38 · N04: the same rules and words as the studio's shared/io-sim.ts */
+        if (c->tag < 0 || c->tag >= db->n) {
+            snprintf(why, sizeof why, "no tag %d in tags.json", (int)c->tag);
+            emit_res(m, c, 0, "UNKNOWN_TAG", why);
+            return;
+        }
+        Tag *t = &db->t[c->tag];
+        if (c->op == OP_UNFORCE) {
+            if (!(t->flags & F_FORCED)) {
+                snprintf(why, sizeof why, "%s is not forced", t->name);
+                emit_res(m, c, 0, "NOT_FORCED", why);
+                return;
+            }
+            t->flags &= (uint16_t)~F_FORCED;
+            m->n_forced--;
+            emit_force(m, FA_UNFORCE, (uint16_t)c->tag, val_num(t, t->v), val_num(t, t->force), c->user, NULL);
+            emit_res(m, c, 1, NULL, NULL);
+            return;
+        }
+        if (!is_io(t)) {
+            snprintf(why, sizeof why, "%s is a %s — only DI, DO, AI and AO tags can be forced", t->name, kind_name(t->kind));
+            emit_res(m, c, 0, "NOT_IO", why);
+            return;
+        }
+        if (m->mode != PM_MAINTENANCE) {
+            snprintf(why, sizeof why, "forcing only in Maintenance mode (now %s)", pack_mode_name(m->mode));
+            emit_res(m, c, 0, "MODE", why);
+            return;
+        }
+        int want_bool = t->dtype == D_BOOL;
+        if (want_bool != (c->is_bool != 0)) {
+            snprintf(why, sizeof why, want_bool ? "%s is BOOL: force it to true or false" : "%s is a number: force it to a number", t->name);
+            emit_res(m, c, 0, "VALUE", why);
+            return;
+        }
+        Value v;
+        memset(&v, 0, sizeof v);
+        if (want_bool) v.b = (uint8_t)(c->value != 0);
+        else if (t->dtype == D_REAL) v.f = (float)c->value;
+        else v.i = (int32_t)c->value;
+        double was = val_num(t, (t->flags & F_FORCED) ? t->force : t->v);
+        if (!(t->flags & F_FORCED)) m->n_forced++;
+        t->force = v;
+        t->flags |= F_FORCED;
+        emit_force(m, FA_FORCE, (uint16_t)c->tag, val_num(t, v), was, c->user, NULL);
+        emit_res(m, c, 1, NULL, NULL);
+        return;
+    }
+    case OP_UNFORCE_ALL:
+        unforce_all(m, c->user, NULL);
+        emit_res(m, c, 1, NULL, NULL);
+        return;
     default:
         emit_res(m, c, 0, "UNKNOWN_OP", "op not supported");
         return;

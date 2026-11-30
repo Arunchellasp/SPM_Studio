@@ -50,6 +50,7 @@ void io_read_inputs(TagDB *db, const Card *c, const IoMap *m, uint32_t now_ms)
             t->v.b = (uint8_t)((c->di[t->io] ? 1 : 0) ^ ((t->flags & F_INVERT) ? 1 : 0));
         } else
             t->v.f = c->ai[t->io] * t->k + t->o;
+        if (t->flags & F_FORCED) t->v = t->force; /* step 38: the program sees the forced value, not the card's */
         if (changed(t)) t->t_change = now_ms;
     }
 }
@@ -58,8 +59,10 @@ void io_write_outputs(const TagDB *db, Card *c, const IoMap *m)
 {
     for (uint16_t k = 0; k < m->n_out; k++) {
         const Tag *t = &db->t[m->out[k]];
-        if (t->kind == K_DO) c->dout[t->io] = (uint8_t)((t->v.b ? 1 : 0) ^ ((t->flags & F_INVERT) ? 1 : 0));
-        else c->ao[t->io] = t->k != 0.0f ? (t->v.f - t->o) / t->k : 0.0f;
+        /* step 38: a forced output gets the forced value; t->v keeps what the program wrote, so Unforce returns to it */
+        const Value v = (t->flags & F_FORCED) ? t->force : t->v;
+        if (t->kind == K_DO) c->dout[t->io] = (uint8_t)((v.b ? 1 : 0) ^ ((t->flags & F_INVERT) ? 1 : 0));
+        else c->ao[t->io] = t->k != 0.0f ? (v.f - t->o) / t->k : 0.0f;
     }
     c->vt->write_outputs(c);
 }
@@ -68,6 +71,7 @@ void io_all_safe(TagDB *db, Card *c, const IoMap *m)
 {
     for (uint16_t k = 0; k < m->n_out; k++) {
         Tag *t = &db->t[m->out[k]];
+        t->flags &= (uint16_t)~F_FORCED; /* step 38: going safe ends every force */
         t->v.i = 0;
         if (t->kind == K_AO) t->v.f = 0.0f; /* safe_state from tags.json: with the alarm reactions (later step) */
     }

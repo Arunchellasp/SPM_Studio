@@ -5,6 +5,8 @@ import { StatePill } from '../components/state-pill.view'
 import { COMMANDS, MODES } from '@shared/packml'
 import { useLive } from '../stores/live.store'
 import { runtimeCommand } from '../stores/runtime-command'
+import { confirmDialog } from '../stores/feedback.store'
+import type { PackMode } from '@shared/packml'
 import { useUi } from '../stores/ui.store'
 import { commandView, modeView, type CommandContext } from './machine-commands'
 import { RuntimeLink } from './runtime-link.view'
@@ -16,6 +18,24 @@ const LABEL = { start: 'Start', hold: 'Hold', stop: 'Stop', reset: 'Reset' } as 
  * Same on every screen. Step 32: state and mode come from the runtime; a button is on only when the runtime
  * is online, the user's role may do it and PackML allows it now — otherwise its tooltip says why.
  */
+/**
+ * Step 38 · leaving Maintenance ends every force (the runtime does it, audited): with forces active, ask first
+ * (Improved design › N04: 'leaving Maintenance mode asks to remove all forces').
+ */
+export async function changeMode(from: PackMode, to: PackMode, setMode: (m: PackMode) => void): Promise<void> {
+  const n = Object.keys(useLive.getState().forces).length
+  if (from === 'Maintenance' && to !== 'Maintenance' && n > 0) {
+    const ok = await confirmDialog({
+      title: 'Remove all forces?',
+      message: `${n} I/O ${n === 1 ? 'channel is' : 'channels are'} forced. Leaving Maintenance removes every force: forced outputs go back to what the program writes, forced inputs to the card.`,
+      confirmLabel: `Remove forces · ${to}`,
+      danger: true
+    })
+    if (!ok) return
+  }
+  setMode(to)
+}
+
 export function Header(): React.JSX.Element {
   const cellName = useUi((s) => s.cellName)
   const userName = useUi((s) => s.userName)
@@ -44,7 +64,7 @@ export function Header(): React.JSX.Element {
           return { value: m, disabled: !v.enabled, title: v.why }
         })}
         value={mode}
-        onChange={(m) => m !== mode && setMode(m)}
+        onChange={(m) => m !== mode && void changeMode(mode, m, setMode)}
       />
 
       <div className="header-commands">

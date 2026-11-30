@@ -471,7 +471,7 @@ static void test_U36_8_websocket_round_trip_connect_ping_command_download(void)
     vtri_publish(&vt, &db, NULL, 0);
     machine_init(&m, &r, 0);
     volatile uint32_t cmax = 1042;
-    CommConf cc = {17600, "0.3.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log};
+    CommConf cc = {17600, "0.3.0-test", 1000, &cmax, &db, &q, &r, &vt, test_log, "SimCard", 1, NULL};
     Comm *cm = comm_start(&cc, &e);
     TEST_ASSERT_NOT_NULL_MESSAGE(cm, e.msg);
     Comm *twice = comm_start(&cc, &e); /* the port is taken: a clear reason (exit code 6) */
@@ -481,16 +481,20 @@ static void test_U36_8_websocket_round_trip_connect_ping_command_download(void)
     char err[256] = "";
     struct mg_connection *cl = mg_connect_websocket_client("127.0.0.1", 17600, 0, err, sizeof err, "/", NULL, on_rx, on_rx_close, NULL);
     TEST_ASSERT_NOT_NULL_MESSAGE(cl, err);
-    TEST_ASSERT_EQUAL_INT(3, wait_rx(cm, 3)); /* on connect: state, machine, alarms — as the mock */
+    TEST_ASSERT_EQUAL_INT(5, wait_rx(cm, 5)); /* on connect: state, machine, alarms — as the mock; step 38: hw, forces */
     TEST_ASSERT_EQUAL_STRING_LEN("{\"t\":\"state\",", g_rx[0], 13);
     TEST_ASSERT_NOT_NULL(strstr(g_rx[1], "\"ev\":\"machine\"") );
     TEST_ASSERT_NOT_NULL(strstr(g_rx[1], "\"state\":\"STOPPED\",\"mode\":\"Auto\",\"prog\":null"));
     TEST_ASSERT_NOT_NULL(strstr(g_rx[2], "\"ev\":\"alarms\",\"list\":[]"));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[3], "\"ev\":\"hw\"")); /* step 38 */
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[3], "\"card\":\"SimCard\",\"sim\":true}"));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[4], "\"ev\":\"forces\""));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[4], "\"list\":[]}"));
     TEST_ASSERT_EQUAL_UINT32(1, comm_clients(cm));
 
     send_text(cl, "{\"t\":\"ping\"}");
-    TEST_ASSERT_EQUAL_INT(4, wait_rx(cm, 4));
-    TEST_ASSERT_EQUAL_STRING("{\"t\":\"pong\",\"version\":\"0.3.0-test\",\"cycle_us\":1000,\"cycle_max_us\":1042}", g_rx[3]);
+    TEST_ASSERT_EQUAL_INT(6, wait_rx(cm, 6));
+    TEST_ASSERT_EQUAL_STRING("{\"t\":\"pong\",\"version\":\"0.3.0-test\",\"cycle_us\":1000,\"cycle_max_us\":1042}", g_rx[5]);
 
     send_text(cl, "{\"t\":\"cmd\",\"id\":21,\"op\":\"reset\"}"); /* → queue → (the RT cycle) → events → studio */
     Cmd c;
@@ -498,13 +502,13 @@ static void test_U36_8_websocket_round_trip_connect_ping_command_download(void)
     TEST_ASSERT_EQUAL_INT(OP_RESET, c.op);
     TEST_ASSERT_EQUAL_INT(21, c.id);
     machine_cmd(&m, &c, os_now_us(), &db, NULL);
-    TEST_ASSERT_EQUAL_INT(6, wait_rx(cm, 6));
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[4], "\"state\":\"RESETTING\""));
-    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":21,\"ok\":true}", g_rx[5]);
+    TEST_ASSERT_EQUAL_INT(8, wait_rx(cm, 8));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[6], "\"state\":\"RESETTING\""));
+    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":21,\"ok\":true}", g_rx[7]);
 
     send_text(cl, "{\"t\":\"cmd\",\"id\":22,\"op\":\"fly\"}"); /* answered on the comm side */
-    TEST_ASSERT_EQUAL_INT(7, wait_rx(cm, 7));
-    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":22,\"ok\":false,\"err\":\"UNKNOWN_OP\",\"msg\":\"op 'fly' not supported\"}", g_rx[6]);
+    TEST_ASSERT_EQUAL_INT(9, wait_rx(cm, 9));
+    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":22,\"ok\":false,\"err\":\"UNKNOWN_OP\",\"msg\":\"op 'fly' not supported\"}", g_rx[8]);
 
     /* download: the studio's file, wrapped in a command; the CRC is checked before the RT cycle sees it */
     char *prog = slurp(data_file("demo-program.rt.json"));
@@ -517,23 +521,23 @@ static void test_U36_8_websocket_round_trip_connect_ping_command_download(void)
     TEST_ASSERT_EQUAL_INT(OP_DOWNLOAD, c.op);
     TEST_ASSERT_EQUAL_STRING("8FF94EA7", c.prog->meta.crc);
     machine_cmd(&m, &c, os_now_us(), &db, NULL);
-    TEST_ASSERT_EQUAL_INT(10, wait_rx(cm, 10));
-    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":23,\"ok\":true,\"crc\":\"8FF94EA7\"}", g_rx[7]);
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[8], "\"prog\":\"8FF94EA7\""));
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[9], "\"ev\":\"step\"")); /* step 37: every flow announced at its Start */
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[9], "\"flow\":0,\"pc\":0}"));
+    TEST_ASSERT_EQUAL_INT(12, wait_rx(cm, 12));
+    TEST_ASSERT_EQUAL_STRING("{\"t\":\"res\",\"id\":23,\"ok\":true,\"crc\":\"8FF94EA7\"}", g_rx[9]);
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[10], "\"prog\":\"8FF94EA7\""));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[11], "\"ev\":\"step\"")); /* step 37: every flow announced at its Start */
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[11], "\"flow\":0,\"pc\":0}"));
     char *bad = strstr(msg, "\"tmo\":5000");
     TEST_ASSERT_NOT_NULL(bad);
     memcpy(bad, "\"tmo\":5001", 10); /* one digit changed */
     send_text(cl, msg);
-    TEST_ASSERT_EQUAL_INT(11, wait_rx(cm, 11));
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[10], "\"ok\":false,\"err\":\"CRC\""));
+    TEST_ASSERT_EQUAL_INT(13, wait_rx(cm, 13));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[12], "\"ok\":false,\"err\":\"CRC\""));
 
     /* values: a changed tag reaches the studio in the next state frame */
     db.t[9].v.b = 1;
     vtri_publish(&vt, &db, NULL, 0);
-    TEST_ASSERT_EQUAL_INT(12, wait_rx(cm, 12));
-    TEST_ASSERT_NOT_NULL(strstr(g_rx[11], "\"v\":{\"9\":true}"));
+    TEST_ASSERT_EQUAL_INT(14, wait_rx(cm, 14));
+    TEST_ASSERT_NOT_NULL(strstr(g_rx[13], "\"v\":{\"9\":true}"));
 
     mg_close_connection(cl);
     for (int k = 0; k < 100 && comm_clients(cm); k++) os_sleep_ms(5);

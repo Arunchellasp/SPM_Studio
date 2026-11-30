@@ -2,7 +2,9 @@
 
 The machine program. Runs on its own (Windows service / Linux process), owns all hardware access, and serves the studio on `ws://127.0.0.1:7600` (from step 36).
 
-**Now (step 37):** the flow engine — `program.rt.json` (loaded at start-up, or downloaded from the studio) runs while the machine is in EXECUTE: one instance per flow, one handler per op (START, SET_DO, WAIT_DI with timeout alarm, DELAY, MOVE_ABS on the card, IF with RPN, END = next cycle), never blocking. Hold pauses the flows and stops the axes; Stop halts them in the same cycle, stops the axes and switches the outputs off; Reset puts every flow back to its Start. The demo project has a demo flow that cycles on the SimCard by itself (~2 s per cycle). Exit code 7: program.rt.json refused.
+**Now (step 38):** N04 I/O — the studio forces and simulates I/O through spm_rt. `cmd force { tag, value, user }` (only DI / DO / AI / AO tags, only in Maintenance mode): a forced input is what the program sees, a forced output is what the card gets (the program's own value is kept, so Release returns to it); `unforce` / `unforce_all`; `write` on an input of the SimCard = a simulated sensor. Leaving Maintenance and an Abort end every force; a Stop keeps them; going safe (Ctrl+C) ends them. Every force, release and simulate is one JSON line in **`logs/audit.log`** (next to spm_rt.log: time, user, action, tag, kind, value, was, why) and an evt 'audit' to the studio; on connect the studio gets the card (evt hw) and the forces (evt forces).
+
+**Step 37:** the flow engine — `program.rt.json` (loaded at start-up, or downloaded from the studio) runs while the machine is in EXECUTE: one instance per flow, one handler per op (START, SET_DO, WAIT_DI with timeout alarm, DELAY, MOVE_ABS on the card, IF with RPN, END = next cycle), never blocking. Hold pauses the flows and stops the axes; Stop halts them in the same cycle, stops the axes and switches the outputs off; Reset puts every flow back to its Start. The demo project has a demo flow that cycles on the SimCard by itself (~2 s per cycle). Exit code 7: program.rt.json refused.
 
 **Step 36:** loads `config.json` + `tags.json`, opens the card (SimCard), binds the I/O, and runs the cycle every `cycle_us` (default 1 ms) at the highest priority the OS gives, with jitter statistics logged every `stats_s` seconds (step 35). It serves the studio on `ws://127.0.0.1:ws_port` with the same messages as the mock runtime: machine states and commands (PackML), modes, alarms and Ack, Download (CRC checked), state frames of the tag values (step 36). Next: flow engine (step 37) — then the downloaded program runs.
 
@@ -47,4 +49,4 @@ An unknown key is an error (a typo must not be ignored).
 
 Third party (MIT, unchanged copies): `third_party/cjson` (cJSON 1.7.18), `third_party/unity` (Unity 2.6.0), `third_party/civetweb` (civetweb 1.16, built without TLS, CGI and file serving).
 
-Tests: `ctest` (Unity, U-35.x and U-36.x) · `cd studio && npm run test:rt` (the built studio against the built spm_rt, UI-36.x).
+Tests: `ctest` (Unity, U-35.x … U-38.x) · `cd studio && npm run test:rt` (the built studio against the built spm_rt, UI-36.x … UI-38.x).

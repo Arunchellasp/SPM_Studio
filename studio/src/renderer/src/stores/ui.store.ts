@@ -55,7 +55,7 @@ export const useUi = create<UiState>((set) => ({
   theme: loadTheme(), // what was chosen last time on this PC (default light)
 
   openScreen: (id) => set({ activeScreen: id }),
-  setMode: (mode) => void runtimeCommand('mode', { mode }),
+  setMode: (mode) => void runtimeCommand('mode', { mode, user: useUi.getState().userName }), // step 38: who (leaving Maintenance ends the forces: audited)
   // step 33: the runtime acknowledges (with who); the list and the event line change when its evt 'alarm' arrives
   ackAlarm: (code) => void runtimeCommand('ack', { code, user: useUi.getState().userName }),
   ackTopAlarm: () => {

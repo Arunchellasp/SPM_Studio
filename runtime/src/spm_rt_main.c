@@ -147,7 +147,12 @@ int main(int argc, char **argv)
         logf_("no %s yet · Download one from the studio", g.cfg.program_path);
     if (vtri_init(&g.values, g.tags.n, &g.arena)) return fail(2, &(Err){"out of memory (value buffers)"});
     vtri_publish(&g.values, &g.tags, g.machine.pcs, 0);
-    CommConf cc = {g.cfg.ws_port, SPM_RT_VERSION, g.cfg.cycle_us, &g.per_max_1s, &g.tags, &g.cmdq, &g.events, &g.values, logf_};
+    static char audit[SPM_PATH_MAX]; /* step 38: next to the log — every force, unforce, simulate */
+    char logdir[SPM_PATH_MAX];
+    os_dir_of(g.cfg.log_path, logdir, sizeof logdir);
+    os_join(logdir, "audit.log", audit, sizeof audit);
+    CommConf cc = {g.cfg.ws_port, SPM_RT_VERSION, g.cfg.cycle_us, &g.per_max_1s, &g.tags, &g.cmdq, &g.events, &g.values, logf_,
+                   g.card.vt->name, (uint8_t)str_eq(g.card.vt->name, "SimCard"), audit};
     Comm *comm = comm_start(&cc, &e);
     if (!comm) return fail(6, &e);
     logf_("link: ws://127.0.0.1:%u (this PC only) · %s", g.cfg.ws_port,

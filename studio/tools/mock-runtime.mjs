@@ -12,9 +12,13 @@
  *   the program runs in EXECUTE (src/shared/flow-sim.ts): evt { ev:'step', flow, pc } on every step change,
  *   state frames with pc per flow and the simulated values by tag id; evt 'machine' carries prog = its CRC.
  *   With a program loaded the alarm demo raises W0310 only (no E1202 abort), so the sequence can be watched.
+ *   step 38: N04 I/O (src/shared/io-sim.ts, the rules and words of spm_rt) — cmd force / unforce / unforce_all
+ *   (Maintenance only), cmd write on an input = a simulated sensor; evt hw + forces on connect, evt force / audit.
+ *   The tags come from SPM_PROJECT_DIR (default projects/demo); the audit lines are printed.
  *
  *   npm run mock-runtime          (on the PC: start-mock-runtime.cmd)
  */
+import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +31,7 @@ const { PackMachine } = await jiti.import(resolve(here, '../src/shared/packml-si
 const { AlarmBook } = await jiti.import(resolve(here, '../src/shared/alarm-sim.ts'))
 const { FlowRunner } = await jiti.import(resolve(here, '../src/shared/flow-sim.ts'))
 const { verifyRt } = await jiti.import(resolve(here, '../src/shared/compile.ts'))
+const { IoBook, isInputKind } = await jiti.import(resolve(here, '../src/shared/io-sim.ts'))
 
 const PORT = Number(process.env.SPM_RUNTIME_PORT ?? 7600)
 const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT })
@@ -42,7 +47,29 @@ const onStep = (p) => {
 }
 const fresh = () => (runner = rt ? new FlowRunner(rt, onStep) : null) // Reset: every flow back to its Start
 const pcs = () => (runner ? Object.fromEntries(runner.pc.map((p, i) => [String(i), p])) : {})
-const vals = () => (runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
+// step 38: the project's tags (N04 forces need their kinds), simulated sensors, forces over the values
+const projectDir = process.env.SPM_PROJECT_DIR ?? resolve(here, '../../projects/demo')
+let ioTags = []
+try {
+  ioTags = JSON.parse(readFileSync(resolve(projectDir, 'tags.json'), 'utf8')).tags
+} catch (e) {
+  console.log(`no tags.json in ${projectDir} (${e.message}): forcing is refused`)
+}
+const ioVals = new Map()
+const current = (id) => ioVals.get(id) ?? runner?.values.get(id)
+const io = new IoBook(
+  () => ioTags,
+  (e) => {
+    if (e.ev === 'audit') console.log(`audit ${e.action} ${e.tag} = ${e.value} (was ${e.was}) by ${e.user}${e.why ? ` (${e.why})` : ''}`)
+    broadcast({ t: 'evt', ...e })
+  }
+)
+const hwEvt = () => ({ t: 'evt', ev: 'hw', ts: Date.now(), card: 'Mock runtime', sim: true })
+const vals = () =>
+  io.apply({
+    ...Object.fromEntries([...ioVals].map(([id, v]) => [String(id), v])),
+    ...(runner ? Object.fromEntries([...runner.values].map(([id, v]) => [String(id), v])) : {})
+  })
 
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg))
 const broadcast = (msg) => wss.clients.forEach((ws) => send(ws, msg))
@@ -72,6 +99,7 @@ const machine = new PackMachine((s) => {
     )
   }
   if (s.state === 'RESETTING') fresh()
+  if (s.state === 'ABORTING') io.unforceAll('runtime', current, 'abort') // step 38
   if (s.state === 'STOPPED') alarms.clear('E1202') // cleared by Reset after the abort
 })
 const reply = (ws, id, r) => send(ws, { t: 'res', id, ...r })
@@ -81,6 +109,8 @@ wss.on('connection', (ws) => {
   send(ws, { t: 'state', seq: ++seq, v: vals(), pc: pcs() })
   send(ws, machineEvt(machine.status))
   send(ws, { t: 'evt', ts: Date.now(), ...alarms.snapshot() })
+  send(ws, hwEvt()) // step 38
+  send(ws, { t: 'evt', ...io.snapshot() })
 
   ws.on('message', (raw) => {
     let m
@@ -99,8 +129,21 @@ wss.on('connection', (ws) => {
       case 'reset':
         reply(ws, m.id, machine.command(m.op))
         break
-      case 'mode':
-        reply(ws, m.id, machine.setMode(m.mode))
+      case 'mode': {
+        const was = machine.status.mode
+        const r = machine.setMode(m.mode)
+        if (r.ok && was === 'Maintenance' && m.mode !== 'Maintenance') io.unforceAll(m.user, current, 'leaving Maintenance') // step 38
+        reply(ws, m.id, r)
+        break
+      }
+      case 'force':
+        reply(ws, m.id, io.force(m.tag, m.value, m.user, machine.status.mode, current(m.tag)))
+        break
+      case 'unforce':
+        reply(ws, m.id, io.unforce(m.tag, m.user, current(m.tag)))
+        break
+      case 'unforce_all':
+        reply(ws, m.id, io.unforceAll(m.user, current))
         break
       case 'ack':
         reply(ws, m.id, alarms.ack(m.code, m.user))
@@ -117,11 +160,19 @@ wss.on('connection', (ws) => {
         broadcast(machineEvt(machine.status)) // everyone sees the new program CRC
         break
       }
-      case 'write': // a simulated value by tag id (step 34: the values live in the flow engine)
-        if (!runner || !Number.isInteger(m.tag)) return reply(ws, m.id, { ok: false, err: 'UNKNOWN_TAG', msg: `no tag ${m.tag} in the loaded program` })
-        runner.values.set(m.tag, m.value)
+      case 'write': {
+        // a simulated value by tag id; step 38: on an input = a simulated sensor (audited)
+        const t = ioTags[m.tag]
+        if (!Number.isInteger(m.tag) || (!t && !runner)) return reply(ws, m.id, { ok: false, err: 'UNKNOWN_TAG', msg: `no tag ${m.tag} in tags.json` })
+        if (t && isInputKind(t.kind)) {
+          io.simulated(m.tag, m.value, current(m.tag) ?? (t.kind === 'DI' ? false : 0), m.user)
+          ioVals.set(m.tag, m.value)
+          runner?.values.delete(m.tag)
+        } else if (runner) runner.values.set(m.tag, m.value)
+        else ioVals.set(m.tag, m.value)
         reply(ws, m.id, { ok: true })
         break
+      }
       default:
         send(ws, { t: 'res', id: m.id, ok: false, err: 'UNKNOWN_OP', msg: `op '${m.op}' not supported by mock` })
     }

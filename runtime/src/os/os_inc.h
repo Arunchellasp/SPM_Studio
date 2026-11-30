@@ -23,6 +23,7 @@ uint32_t os_atomic_xchg(volatile uint32_t *p, uint32_t v); /* returns the old va
 /* wall clock: ms since 1970 (for "ts" in messages) and local "hh:mm:ss" (alarm times, as the studio's clockText) */
 uint64_t os_wall_ms(void);
 void os_clock_text(uint64_t wall_ms, char out[9]);
+void os_stamp_text(uint64_t wall_ms, char out[24]); /* step 38: "2026-11-30 08:41:07.123" (local time, audit lines) */
 
 /* a mutex for the comm side (never taken by the RT thread) */
 typedef struct OsMutex {

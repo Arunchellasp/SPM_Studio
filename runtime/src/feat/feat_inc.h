@@ -13,7 +13,7 @@ typedef struct IoMap {
 } IoMap;
 int io_map_bind(TagDB *db, Card *c, Arena *a, IoMap *m, Err *e);
 void io_read_inputs(TagDB *db, const Card *c, const IoMap *m, uint32_t now_ms);
-void io_write_outputs(const TagDB *db, Card *c, const IoMap *m);
+void io_write_outputs(const TagDB *db, Card *c, const IoMap *m); /* step 38: a forced output gets its forced value */
 void io_all_safe(TagDB *db, Card *c, const IoMap *m); /* outputs off / 0 (on stop) */
 
 /* ---------------------------------------------------------------- cycle statistics (design 5b: 'jitter + max time → UI') */
@@ -86,7 +86,7 @@ int alarm_has(const AlarmList *l, const char *code); /* in the list and active *
 void alarm_apply(AlarmList *l, AlarmAct act, const char *code, const char *text, uint8_t priority, const char *time);
 
 /* comm → RT: commands (many producers on the comm side under a lock, one consumer: the RT cycle, lock-free) */
-typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_COUNT } CmdOp;
+typedef enum CmdOp { OP_START, OP_HOLD, OP_STOP, OP_RESET, OP_MODE, OP_ACK, OP_DOWNLOAD, OP_WRITE, OP_FORCE, OP_UNFORCE, OP_UNFORCE_ALL, OP_COUNT } CmdOp;
 typedef struct Cmd {
     uint32_t client; /* who asked (the answer goes back to it) */
     int32_t id;
@@ -107,7 +107,9 @@ int cmdq_pop(CmdQueue *q, Cmd *c);        /* RT side; 0 = got one */
 
 /* RT → comm: events and answers, one producer (RT) and one consumer (the pump). Events are never dropped
  * on purpose: 4096 entries; if it is ever full the event is counted in 'lost' (design 'Comm thread'). */
-typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG } EvType;
+typedef enum EvType { EV_RES, EV_MACHINE, EV_ALARM, EV_FREE, EV_STEP, EV_LOG, EV_FORCE } EvType;
+/* step 38: what an EV_FORCE says happened to an I/O tag — each one is an audit line */
+typedef enum ForceAct { FA_FORCE, FA_UNFORCE, FA_SIMULATE } ForceAct;
 typedef struct Ev {
     uint8_t type;
     uint32_t client; /* EV_RES: to this client only */
@@ -122,6 +124,9 @@ typedef struct Ev {
     void *free_me; /* EV_FREE / EV_RES: memory the comm side gives back (an old or refused program) */
     uint8_t flow;  /* EV_STEP */
     uint16_t pc;
+    int32_t tag;      /* EV_FORCE: tag id; act = ForceAct, by = user, msg = why ("leaving Maintenance", "abort") */
+    uint8_t is_bool;  /* EV_FORCE: value and was are BOOL */
+    double val, was;  /* EV_FORCE: the new value (force, simulate), the value before */
 } Ev;
 #define EVR_N 4096
 typedef struct EvRing {
@@ -169,6 +174,7 @@ typedef struct Machine {
     uint16_t pcs[FLOW_MAX]; /* inst[i].pc, packed for the value buffer */
     uint32_t cycles_total;  /* END passes since start-up (log) */
     TagDB *db;              /* step 37: what the flows read and write */
+    uint16_t n_forced;      /* step 38: I/O tags with F_FORCED */
     Card *card;
     AlarmList alarms;
     EvRing *out;
@@ -204,6 +210,18 @@ char *msg_alarms(uint64_t ts, const AlarmList *l);
 /* state frame: changed = NULL → every tag; else only tags whose value differs from prev */
 char *msg_state(uint32_t seq, const TagDB *db, const Value *v, const Value *prev, const uint16_t *pc, uint8_t nf);
 char *msg_step(uint64_t ts, uint8_t flow, uint16_t pc);
+/* step 38 · N04 I/O: the card (on connect), the forces (on connect and on every change), one audit line */
+typedef struct ForceInfo {
+    uint8_t on, is_bool;
+    double v;
+    char by[48], time[9];
+} ForceInfo;
+char *msg_hw(uint64_t ts, const char *card, int sim);
+char *msg_forces(uint64_t ts, const TagDB *db, const ForceInfo *fi);
+char *msg_force(uint64_t ts, const TagDB *db, const Ev *e, const char *time);
+/* the audit line (logs/audit.log, one JSON object per line) and the evt 'audit' carrying the same fields */
+char *audit_line(const char *stamp, const TagDB *db, const Ev *e);
+char *msg_audit(uint64_t ts, const char *stamp, const TagDB *db, const Ev *e);
 
 /* ================================================================ step 36 · the WebSocket server (civetweb) */
 typedef void (*CommLog)(const char *fmt, ...);
@@ -218,6 +236,9 @@ typedef struct CommConf {
     EvRing *events;
     ValueTriple *values;
     CommLog log;
+    const char *card;       /* step 38: the card's name (evt hw) */
+    uint8_t sim;            /* the card is simulated: inputs can be simulated */
+    const char *audit_path; /* logs/audit.log: every force, unforce and simulate, one JSON line each */
 } CommConf;
 Comm *comm_start(const CommConf *c, Err *e); /* listens on 127.0.0.1:port */
 void comm_pump(Comm *c);                     /* main thread, every few ms: events out, state frames at 20 Hz */

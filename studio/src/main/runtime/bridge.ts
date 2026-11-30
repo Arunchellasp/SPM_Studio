@@ -6,6 +6,7 @@
  * - ping every second; link marked offline if no pong for 2.5 s (checked every 250 ms → OFFLINE within 3 s)
  * - while retrying, the link stays 'offline' (no flicker to 'connecting' on every try) — step 31
  * - keeps the last machine state and the alarm list, so a window that loads later gets them (getReplay) — step 33
+ *   step 38: also the card (evt hw) and the forces (evt forces / force) — N04 of a window loaded after connecting
  * - every new connection starts clean (values, pc, replay) — it may be a different runtime — step 34
  */
 import { EventEmitter } from 'node:events'
@@ -41,6 +42,8 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
   /** step 33: what a window needs that the runtime sends only on connect or on a change */
   private lastMachine?: RuntimeEvent
   private alarms: AlarmEntry[] | null = null
+  private lastHw?: RuntimeEvent
+  private forces: Map<number, Record<string, unknown>> | null = null
 
   constructor(private readonly url: string) {
     super()
@@ -103,6 +106,8 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
       this.state = { seq: 0, values: {}, pc: {} }
       this.lastMachine = undefined
       this.alarms = null
+      this.lastHw = undefined
+      this.forces = null
       this.dirty = true
       this.setStatus({ link: 'online', lastError: undefined })
       ws.send(JSON.stringify({ t: 'ping' }))
@@ -164,12 +169,23 @@ export class RuntimeBridge extends EventEmitter<BridgeEvents> {
     const out: RuntimeEvent[] = []
     if (this.lastMachine) out.push(this.lastMachine)
     if (this.alarms) out.push({ ev: 'alarms', ts: this.alarmTs, list: this.alarms })
+    if (this.lastHw) out.push(this.lastHw)
+    if (this.forces) out.push({ ev: 'forces', ts: this.alarmTs, list: [...this.forces.values()] })
     return out
   }
 
   private alarmTs = 0
   private remember(e: RuntimeEvent): void {
     if (e.ev === 'machine') this.lastMachine = e
+    if (e.ev === 'hw') this.lastHw = e // step 38
+    if (e.ev === 'forces' && Array.isArray(e.list))
+      this.forces = new Map((e.list as Record<string, unknown>[]).map((f) => [Number(f.tag), f]))
+    if (e.ev === 'force' && Number.isInteger(e.tag)) {
+      this.forces ??= new Map()
+      const { t: _t, ev: _ev, ts: _ts, ...f } = e
+      if (e.value === null || e.value === undefined) this.forces.delete(e.tag as number)
+      else this.forces.set(e.tag as number, f)
+    }
     const a = alarmFrom(e)
     if (a) {
       this.alarms = applyAlarm(this.alarms ?? [], a).alarms // the same rule as the screens

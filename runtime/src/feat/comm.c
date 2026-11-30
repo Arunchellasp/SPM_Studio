@@ -50,7 +50,7 @@ static char *buf_done(Buf *b, int rc)
 }
 
 /* ---------------------------------------------------------------- decode: one text frame from the studio */
-static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write"};
+static const char *const OP_NAMES[OP_COUNT] = {"start", "hold", "stop", "reset", "mode", "ack", "download", "write", "force", "unforce", "unforce_all"};
 
 static void bad(Msg *m, const char *err, const char *fmt, ...)
 {
@@ -100,6 +100,8 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
     for (int i = 0; cJSON_IsString(op) && i < OP_COUNT; i++)
         if (str_eq(op->valuestring, OP_NAMES[i])) k = i;
     m->kind = MSG_CMD;
+    const cJSON *who = cJSON_GetObjectItemCaseSensitive(root, "user"); /* step 38: who asked (audit trail) */
+    if (cJSON_IsString(who)) snprintf(m->cmd.user, sizeof m->cmd.user, "%s", who->valuestring);
     if (k < 0) {
         bad(m, "UNKNOWN_OP", "op '%s' not supported", m->op);
     } else {
@@ -125,6 +127,17 @@ MsgKind msg_decode(const char *text, size_t n, Msg *m)
         case OP_DOWNLOAD:
             m->rt = cJSON_DetachItemFromObjectCaseSensitive(root, "rt");
             break;
+        case OP_UNFORCE: {
+            const cJSON *tag = cJSON_GetObjectItemCaseSensitive(root, "tag");
+            char s[64];
+            js_string(tag, s, sizeof s);
+            if (!cJSON_IsNumber(tag) || tag->valuedouble != (double)(int32_t)tag->valuedouble)
+                bad(m, "UNKNOWN_TAG", "no tag %s in tags.json", s);
+            else
+                m->cmd.tag = (int32_t)tag->valuedouble;
+            break;
+        }
+        case OP_FORCE:
         case OP_WRITE: {
             const cJSON *tag = cJSON_GetObjectItemCaseSensitive(root, "tag"), *v = cJSON_GetObjectItemCaseSensitive(root, "value");
             char s[64];
@@ -229,6 +242,85 @@ char *msg_step(uint64_t ts, uint8_t flow, uint16_t pc)
     Buf b = {0};
     return buf_done(&b, buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"step\",\"ts\":%llu,\"flow\":%u,\"pc\":%u}", (unsigned long long)ts, flow, pc));
 }
+/* ---------------------------------------------------------------- step 38: N04 I/O — card, forces, audit */
+static int put_val(Buf *b, int is_bool, double v) { return is_bool ? buf_str(b, v != 0.0 ? "true" : "false") : buf_fmt(b, "%.7g", v); }
+static const char *const FA_NAMES[] = {"force", "unforce", "simulate"};
+char *msg_hw(uint64_t ts, const char *card, int sim)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"hw\",\"ts\":%llu,\"card\":", (unsigned long long)ts);
+    rc |= json_esc(&b, card);
+    rc |= buf_fmt(&b, ",\"sim\":%s}", sim ? "true" : "false");
+    return buf_done(&b, rc);
+}
+static int force_item(Buf *b, const TagDB *db, uint16_t tag, int on, int is_bool, double v, const char *by, const char *time)
+{
+    int rc = buf_fmt(b, "\"tag\":%u,\"name\":", tag);
+    rc |= json_esc(b, db->t[tag].name);
+    rc |= buf_str(b, ",\"value\":");
+    rc |= on ? put_val(b, is_bool, v) : buf_str(b, "null");
+    rc |= buf_str(b, ",\"by\":");
+    rc |= json_esc(b, by);
+    rc |= buf_str(b, ",\"time\":");
+    return rc | json_esc(b, time);
+}
+char *msg_forces(uint64_t ts, const TagDB *db, const ForceInfo *fi)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"forces\",\"ts\":%llu,\"list\":[", (unsigned long long)ts), first = 1;
+    for (uint16_t i = 0; i < db->n && !rc; i++) {
+        if (!fi[i].on) continue;
+        rc |= buf_str(&b, first ? "{" : ",{");
+        first = 0;
+        rc |= force_item(&b, db, i, 1, fi[i].is_bool, fi[i].v, fi[i].by, fi[i].time);
+        rc |= buf_str(&b, "}");
+    }
+    rc |= buf_str(&b, "]}");
+    return buf_done(&b, rc);
+}
+char *msg_force(uint64_t ts, const TagDB *db, const Ev *e, const char *time)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"force\",\"ts\":%llu,", (unsigned long long)ts);
+    rc |= force_item(&b, db, (uint16_t)e->tag, e->act == FA_FORCE, e->is_bool, e->val, e->by, time);
+    rc |= buf_str(&b, "}");
+    return buf_done(&b, rc);
+}
+static int audit_fields(Buf *b, const char *stamp, const TagDB *db, const Ev *e)
+{
+    const Tag *t = &db->t[e->tag];
+    int rc = buf_str(b, "\"time\":");
+    rc |= json_esc(b, stamp);
+    rc |= buf_str(b, ",\"user\":");
+    rc |= json_esc(b, e->by);
+    rc |= buf_fmt(b, ",\"action\":\"%s\",\"tag\":", FA_NAMES[e->act % 3]);
+    rc |= json_esc(b, t->name);
+    rc |= buf_fmt(b, ",\"kind\":\"%s\",\"value\":", kind_name(t->kind));
+    rc |= put_val(b, e->is_bool, e->val);
+    rc |= buf_str(b, ",\"was\":");
+    rc |= put_val(b, e->is_bool, e->was);
+    if (e->msg[0]) {
+        rc |= buf_str(b, ",\"why\":");
+        rc |= json_esc(b, e->msg);
+    }
+    return rc;
+}
+char *audit_line(const char *stamp, const TagDB *db, const Ev *e)
+{
+    Buf b = {0};
+    int rc = buf_str(&b, "{");
+    rc |= audit_fields(&b, stamp, db, e);
+    rc |= buf_str(&b, "}\n");
+    return buf_done(&b, rc);
+}
+char *msg_audit(uint64_t ts, const char *stamp, const TagDB *db, const Ev *e)
+{
+    Buf b = {0};
+    int rc = buf_fmt(&b, "{\"t\":\"evt\",\"ev\":\"audit\",\"ts\":%llu,", (unsigned long long)ts);
+    rc |= audit_fields(&b, stamp, db, e);
+    rc |= buf_str(&b, "}");
+    return buf_done(&b, rc);
+}
 char *msg_state(uint32_t seq, const TagDB *db, const Value *v, const Value *prev, const uint16_t *pc, uint8_t nf)
 {
     Buf b = {0};
@@ -273,6 +365,7 @@ struct Comm {
     uint32_t seq;
     uint64_t next_state_us;
     /* step events: at most one per flow every STEP_EV_US — the newest step wins (state frames carry it anyway) */
+    ForceInfo *forces; /* step 38: what is forced (sent to a new connection; the runtime's own list is the tags' F_FORCED) */
     int32_t step_pending[FLOW_MAX]; /* -1 = nothing to send */
     uint64_t step_sent_us[FLOW_MAX];
 };
@@ -323,6 +416,8 @@ static void on_ready(struct mg_connection *conn, void *user)
     send_conn(conn, msg_state(++c->seq, c->c.db, c->last, NULL, c->last_pc, c->last_nf)); /* as the mock: state, machine, alarms */
     send_conn(conn, msg_machine(ts, c->state, c->mode, c->prog));
     send_conn(conn, msg_alarms(ts, &c->alarms));
+    send_conn(conn, msg_hw(ts, c->c.card ? c->c.card : "?", c->c.sim)); /* step 38: N04's card tree and Simulate */
+    send_conn(conn, msg_forces(ts, c->c.db, c->forces));
     uint32_t n = c->n_cl;
     os_mutex_unlock(&c->lock);
     c->c.log("link: studio connected (%u connected)", n);
@@ -389,7 +484,7 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
         if (full) {
             free(m.cmd.prog);
             answer(c, conn, m.cmd.id, "BUSY", "command queue full");
-        } else if (m.cmd.op != OP_DOWNLOAD)
+        } else if (m.cmd.op != OP_DOWNLOAD && m.cmd.op != OP_FORCE && m.cmd.op != OP_UNFORCE && m.cmd.op != OP_WRITE) /* step 38: those log their result */
             c->c.log("cmd %s%s%s", OP_NAMES[m.cmd.op], m.cmd.op == OP_ACK ? " " : "", m.cmd.op == OP_ACK ? m.cmd.code : "");
         break;
     }
@@ -410,7 +505,9 @@ Comm *comm_start(const CommConf *conf, Err *e)
     c->state = PS_STOPPED;
     c->mode = PM_AUTO;
     c->last = (Value *)calloc(conf->db->n ? conf->db->n : 1u, sizeof(Value));
-    if (!c->last || os_mutex_init(&c->lock)) {
+    c->forces = (ForceInfo *)calloc(conf->db->n ? conf->db->n : 1u, sizeof(ForceInfo));
+    if (!c->last || !c->forces || os_mutex_init(&c->lock)) {
+        free(c->forces);
         free(c->last);
         free(c);
         err_set(e, 1, "out of memory");
@@ -435,6 +532,7 @@ Comm *comm_start(const CommConf *conf, Err *e)
     if (!c->ctx) {
         err_set(e, 6, "WebSocket server: cannot listen on %s (%s) — is another runtime or the mock running?", port, text[0] ? text : "unknown");
         os_mutex_free(&c->lock);
+        free(c->forces);
         free(c->last);
         free(c);
         mg_exit_library();
@@ -470,6 +568,33 @@ void comm_pump(Comm *c)
         case EV_STEP:
             if (e.flow < FLOW_MAX) c->step_pending[e.flow] = e.pc;
             break;
+        case EV_FORCE: { /* step 38: the mirror, the studio, the audit file */
+            if (e.tag < 0 || e.tag >= c->c.db->n) break;
+            ForceInfo *f = &c->forces[e.tag];
+            if (e.act == FA_FORCE) {
+                f->on = 1;
+                f->is_bool = e.is_bool;
+                f->v = e.val;
+                snprintf(f->by, sizeof f->by, "%s", e.by);
+                memcpy(f->time, time, sizeof f->time);
+            } else if (e.act == FA_UNFORCE)
+                f->on = 0;
+            if (e.act != FA_SIMULATE) broadcast(c, msg_force(ts, c->c.db, &e, time));
+            char stamp[24];
+            os_stamp_text(ts, stamp);
+            char *line = audit_line(stamp, c->c.db, &e);
+            if (line && c->c.audit_path) {
+                FILE *fp = fopen(c->c.audit_path, "ab");
+                if (fp) {
+                    fputs(line, fp);
+                    fclose(fp);
+                } else
+                    c->c.log("audit: cannot write %s", c->c.audit_path);
+            }
+            free(line);
+            broadcast(c, msg_audit(ts, stamp, c->c.db, &e));
+            break;
+        }
         case EV_FREE:
         case EV_LOG: break;
         }
@@ -479,6 +604,13 @@ void comm_pump(Comm *c)
             c->c.log("machine %s · %s%s%s", pack_state_name((PackState)e.state), pack_mode_name((PackMode)e.mode), e.prog[0] ? " · program " : "", e.prog);
         else if (e.type == EV_ALARM)
             c->c.log("alarm %s %s%s%s", ACT_NAMES[e.act % 3], e.code, e.by[0] ? " by " : "", e.by);
+        else if (e.type == EV_FORCE && e.tag >= 0 && e.tag < c->c.db->n) {
+            char v[32];
+            if (e.is_bool) snprintf(v, sizeof v, "%s", e.val != 0.0 ? "TRUE" : "FALSE");
+            else snprintf(v, sizeof v, "%.7g", e.val);
+            c->c.log("%s %s%s%s by %s%s%s%s", FA_NAMES[e.act % 3], c->c.db->t[e.tag].name, e.act == FA_UNFORCE ? "" : " = ", e.act == FA_UNFORCE ? "" : v,
+                     e.by, e.msg[0] ? " (" : "", e.msg, e.msg[0] ? ")" : "");
+        }
         else if (e.type == EV_RES && !e.ok)
             c->c.log("refused: %s %s", e.err, e.msg);
         else if (e.type == EV_RES && e.crc[0])
@@ -520,6 +652,7 @@ void comm_stop(Comm *c)
     mg_stop(c->ctx);
     mg_exit_library();
     os_mutex_free(&c->lock);
+    free(c->forces);
     free(c->last);
     free(c);
 }

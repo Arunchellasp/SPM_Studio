@@ -251,6 +251,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 
 #include "test_link.c"
 #include "test_flow.c"
+#include "test_io.c"
 
 int main(void)
 {
@@ -280,5 +281,11 @@ int main(void)
     RUN_TEST(test_U37_6_stop_is_instant_hold_resumes_the_move);
     RUN_TEST(test_U37_7_program_at_start_up_missing_or_refused);
     RUN_TEST(test_U37_8_pc_in_state_frames_and_step_events);
+    RUN_TEST(test_U38_1_force_an_output_card_gets_it_program_keeps_its_value_unforce_returns);
+    RUN_TEST(test_U38_2_force_an_input_the_program_sees_it_the_card_is_untouched);
+    RUN_TEST(test_U38_3_what_is_refused_in_the_studios_words);
+    RUN_TEST(test_U38_4_leaving_maintenance_and_abort_end_every_force_stop_keeps_them);
+    RUN_TEST(test_U38_5_simulate_an_input_on_the_simcard_led_follows_audited);
+    RUN_TEST(test_U38_6_force_over_the_websocket_evt_force_audit_line_list_on_connect);
     return UNITY_END();
 }
