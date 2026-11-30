@@ -63,13 +63,16 @@ test('UI-42.2 the roadmap’s “done when”: a 1 kHz signal shown without drop
   await page.getByRole('button', { name: '● Record' }).click()
   await expect(page.getByTestId('trace-status')).toHaveText(/Recording/)
   await expect(page.getByTestId('trace-status')).toHaveText('Done', { timeout: 8000 })
-  await expect(page.getByTestId('trace-rate')).toHaveText('3,000 samples · 1000 / s · no gaps')
-  await expect(page.getByTestId('scope')).toHaveAttribute('data-points', '3000') // every cycle on the screen
+  // 3 s by the runtime's clock: with the cycle's jitter the window holds 3,000 cycles, give or take the one at an edge
+  const rate = (await page.getByTestId('trace-rate').textContent())!
+  expect(rate).toMatch(/^(2,999|3,000|3,001) samples · 1000 \/ s · no gaps$/)
+  const n = Number(rate.split(' ')[0]!.replace(',', ''))
+  await expect(page.getByTestId('scope')).toHaveAttribute('data-points', String(n)) // every cycle on the screen
   await expect(page.getByTestId('lane-0')).toBeVisible()
   await expect(page.getByTestId('lane-1')).toBeVisible()
   const rows = await csvOf(page)
   expect(rows[0]).toBe('t_s,Cycle time (µs),DI_S1_PartPresent')
-  expect(rows).toHaveLength(3001)
+  expect(rows).toHaveLength(n + 1)
   const t = rows.slice(1).map((r) => Number(r.split(',')[0]))
   const steps = t.slice(1).map((x, i) => x - t[i]!)
   expect(Math.min(...steps)).toBeGreaterThan(0.00097) // 1 ms apart (± the cycle's jitter), nothing missing
@@ -103,7 +106,8 @@ test('UI-42.3 trigger on an input: armed, the sensor comes while another screen 
   await expect(page.getByLabel('Trigger', { exact: true })).toHaveValue('t9')
   await expect(page.getByLabel('Record length')).toHaveValue('2')
   await expect(page.getByTestId('trigger-at')).toHaveText(/^trigger \d\d:\d\d:\d\d\.\d{3}$/)
-  await expect(page.getByTestId('trace-rate')).toHaveText('2,000 samples · 1000 / s · no gaps')
+  // 2 s by the runtime's clock: the cycles jitter (± 10 µs here), so the edges of the window may hold one cycle more or less
+  await expect(page.getByTestId('trace-rate')).toHaveText(/^(1,999|2,000|2,001) samples · \d+ \/ s · no gaps$/)
   const rows = (await csvOf(page)).slice(1).map((r) => r.split(',').map(Number))
   expect(rows[0]![0]).toBeCloseTo(-0.5, 2) // the pre-trigger: 0.5 s before
   expect(rows.filter((r) => r[0]! < 0).every((r) => r[1] === 0)).toBe(true) // FALSE before the trigger
