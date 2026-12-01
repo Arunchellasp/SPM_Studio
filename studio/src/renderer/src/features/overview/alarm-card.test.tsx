@@ -10,7 +10,12 @@ import { fakeRuntime } from '../../stores/test-runtime'
 
 beforeEach(() => {
   fakeRuntime() // step 33: Ack is a command to the runtime; this one answers like it
-  useUi.setState({ alarms: sortAlarms(DEMO_OVERVIEW.alarms), events: [...DEMO_OVERVIEW.events] })
+  useUi.setState({
+    alarms: sortAlarms(DEMO_OVERVIEW.alarms),
+    events: [...DEMO_OVERVIEW.events],
+    userName: 'A. Engineer',
+    userRole: 'Engineer'
+  }) // step 44: logged in
 })
 afterEach(() => {
   cleanup()

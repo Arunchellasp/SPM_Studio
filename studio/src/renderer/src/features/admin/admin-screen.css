@@ -37,3 +37,63 @@
   color: var(--muted);
   font-size: var(--fs-sm);
 }
+
+/* step 44: two columns — account, users, display | roles, audit */
+.adm-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 880px) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.adm-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+.adm-text {
+  margin: 0 0 12px;
+}
+.adm-account {
+  justify-content: space-between;
+}
+.adm-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+.adm-filter {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.adm-audit {
+  max-height: 520px;
+  overflow: auto;
+}
+.adm-actions {
+  display: inline-flex;
+  gap: 12px;
+}
+.adm-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.adm-link:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.adm-select {
+  font: inherit;
+  padding: 2px 4px;
+}
+.adm-add {
+  margin-top: 12px;
+}

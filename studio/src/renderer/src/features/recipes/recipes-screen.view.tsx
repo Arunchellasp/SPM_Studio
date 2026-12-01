@@ -387,7 +387,7 @@ function RecipeCard({
             ? (av.why ?? 'Another person approves (four eyes).')
             : (ev.why ?? 'A released version never changes: a change is a new draft, approved by another person.')}
       </p>
-      {dialog === 'approve' && b && <ApproveDialog recipe={recipe} v={b} x={x} onClose={() => setDialog(null)} />}
+      {dialog === 'approve' && b && <ApproveDialog recipe={recipe} v={b} onClose={() => setDialog(null)} />}
       {dialog === 'reject' && b && <RejectDialog recipe={recipe} v={b} x={x} onClose={() => setDialog(null)} />}
       {dialog === 'load' && b && <LoadDialog recipe={recipe} v={b} tags={tags} values={values} ids={ids} onClose={() => setDialog(null)} />}
     </Card>
@@ -411,25 +411,22 @@ function metaText(v: RecipeVersion): string {
   return s
 }
 
-function ApproveDialog({
-  recipe,
-  v,
-  x,
-  onClose
-}: {
-  recipe: RecipeFile
-  v: RecipeVersion
-  x: RecipeContext
-  onClose: () => void
-}): React.JSX.Element {
+function ApproveDialog({ recipe, v, onClose }: { recipe: RecipeFile; v: RecipeVersion; onClose: () => void }): React.JSX.Element {
   const saveRecipe = useProject((s) => s.saveRecipe)
-  const [name, setName] = useState(user())
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
   const [why, setWhy] = useState<string | undefined>()
   const ok = async (): Promise<void> => {
-    const res = approve(recipe, v.version, name, x.role, now())
+    // step 44: the approver signs (main checks name + password and the role, once); then the release is saved
+    const four = approve(recipe, v.version, name, 'Admin', now())
+    if (!four.ok) return setWhy(four.why)
+    const s = await window.spm.auth.sign(name, password, 'recipe:approve')
+    setPassword('')
+    if (!s.ok) return setWhy(s.why)
+    const res = approve(recipe, v.version, s.user.name, s.user.role, now())
     if (!res.ok) return setWhy(res.why)
     if (await saveRecipe(res.recipe)) {
-      toast(`${recipe.id} v${v.version} released`, 'done')
+      toast(`${recipe.id} v${v.version} released — signed by ${s.user.name}`, 'done')
       onClose()
     }
   }
@@ -442,16 +439,26 @@ function ApproveDialog({
           <Button size="xl" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="xl" variant="primary" onClick={() => void ok()}>
+          <Button size="xl" variant="primary" disabled={!name.trim() || !password} onClick={() => void ok()}>
             Approve
           </Button>
         </>
       }
     >
       <p>
-        Written by {v.by}: “{v.note}”. Four eyes: the approver is another person.
+        Written by {v.by}: “{v.note}”. Four eyes: the approver is another person — an Admin — and signs with their own name and
+        password.
       </p>
-      <Field label="Approved by" value={name} onChange={(e) => setName(e.target.value)} error={why} block />
+      <Field label="Approved by" value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} block />
+      <Field
+        label="Approver’s password"
+        type="password"
+        value={password}
+        autoComplete="off"
+        onChange={(e) => setPassword(e.target.value)}
+        error={why}
+        block
+      />
     </Modal>
   )
 }

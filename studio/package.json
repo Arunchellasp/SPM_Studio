@@ -30,6 +30,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
+    "@node-rs/argon2": "^2.2.2",
     "@xyflow/react": "^13.0.2",
     "ajv": "^8.20.0",
     "echarts": "^6.1.0",

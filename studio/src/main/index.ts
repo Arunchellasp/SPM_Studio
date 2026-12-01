@@ -44,6 +44,9 @@ import { alarmRecorder } from '@shared/alarm-history'
 import { compile, describe as compileLine } from '@shared/compile'
 import { buildMenu } from './project/menu'
 import { exportTags, formatOf, importTags } from './project/exchange'
+import { AuthCore, auditRows, recipeGate, type AuditQuery } from '@shared/auth'
+import { ACTIONS_Z, ROLE_Z } from './auth/auth-zod'
+import { StudioAuditFile, UsersFileStore, argon2Hasher, runtimeAudit } from './auth/auth-files'
 
 const RUNTIME_URL = process.env.SPM_RUNTIME_URL ?? 'ws://127.0.0.1:7600'
 const isDev = !app.isPackaged
@@ -57,6 +60,12 @@ const bridge = new RuntimeBridge(RUNTIME_URL)
 let alarmHistory: SqliteAlarmHistory | null = null
 /** step 43 · N09: the data worker (production.db + DuckDB), started on the first question */
 const data = new DataService(dataWorkerPath)
+/**
+ * step 44 · N10: the session. users.json + the studio's audit.log in the studio's data folder (SPM_STUDIO_DATA for
+ * tests). Every action below asks auth first — the screens' disabled buttons are a courtesy, this is the check.
+ */
+let auth: AuthCore
+let studioAudit: StudioAuditFile
 const WidgetZ = z.object({
   id: z.string().max(40),
   title: z.string().max(80),
@@ -175,7 +184,11 @@ function registerIpc(): void {
     if (!trusted(e)) return { ok: false, err: 'DENIED' }
     const p = CommandArgs.safeParse(payload)
     if (!p.success) return { ok: false, err: 'BAD_REQUEST', msg: p.error.issues[0]?.message }
-    return bridge.command(p.data.op, p.data.args)
+    const g = auth.gate(p.data.op, p.data.args) // step 44: the role may? and the user's name is the session's
+    if (!g.ok) return g
+    const r = await bridge.command(p.data.op, g.args)
+    auth.commandDone(p.data.op, g.args, r.ok)
+    return r
   })
 
   ipcMain.handle(IPC.projectOpen, async (e): Promise<ProjectOpenResult> => {
@@ -197,7 +210,11 @@ function registerIpc(): void {
     if (!projectDir) return { ok: false, errors: ['no project is open'] }
     const p = SaveArgs.safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
-    return saveTags(projectDir, p.data as TagFile)
+    const d = auth.allow('tags:edit', 'save tags.json')
+    if (d) return { ok: false, errors: [d] }
+    const r = await saveTags(projectDir, p.data as TagFile)
+    if (r.ok) auth.note('save_tags', `${basename(projectDir)}/tags.json (${p.data.tags.length} tags)`)
+    return r
   })
 
   // step 27: program.json — light shape check here, the full schema check in saveProgram
@@ -206,7 +223,11 @@ function registerIpc(): void {
     if (!projectDir) return { ok: false, errors: ['no project is open'] }
     const p = ProgramArgs.safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
-    return saveProgram(projectDir, p.data as unknown as ProgramFile)
+    const d = auth.allow('program:edit', 'save program.json')
+    if (d) return { ok: false, errors: [d] }
+    const r = await saveProgram(projectDir, p.data as unknown as ProgramFile)
+    if (r.ok) auth.note('save_program', `${basename(projectDir)}/program.json (${p.data.flows.length} flows)`)
+    return r
   })
 
   // step 41: the alarm history (SQLite)
@@ -228,7 +249,22 @@ function registerIpc(): void {
     if (!projectDir) return { ok: false, errors: ['no project is open'] }
     const p = RecipeArgs.safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
-    return saveRecipe(projectDir, p.data as unknown as RecipeFile)
+    const next = p.data as unknown as RecipeFile
+    // step 44: a change needs recipe:edit, a release the approver's signature, a rejection recipe:approve
+    let old: RecipeFile | null = null
+    try {
+      if (/^[\w.-]{1,64}$/.test(next.id)) old = JSON.parse(await readFile(joinPath(projectDir, 'recipes', next.id + '.json'), 'utf8')) as RecipeFile
+    } catch {
+      old = null
+    }
+    const g = recipeGate(old, next, auth.current, (name) => auth.takeSignature(name))
+    if (!g.ok) {
+      auth.note('denied', `save recipe ${next.id} — ${g.why}`)
+      return { ok: false, errors: [g.why] }
+    }
+    const r = await saveRecipe(projectDir, next)
+    if (r.ok) for (const a of g.audit) auth.note(a.action, a.detail)
+    return r
   })
 
   // step 34: Build / Download (Software implementation › 4e, 6). Always from the files on disk — what is
@@ -238,6 +274,8 @@ function registerIpc(): void {
     const p = BuildArgs.safeParse(payload)
     if (!p.success) return { ok: false, stage: 'project', errors: ['BAD_REQUEST: ' + (p.error.issues[0]?.message ?? '')] }
     if (!projectDir) return { ok: false, stage: 'project', errors: ['no project is open'] }
+    const denied = (p.data.download ? auth.allow('download', 'build + download') : null) // a build only compiles the saved files: no check
+    if (denied) return { ok: false, stage: 'project', errors: [denied] }
     const open = await openProject(projectDir)
     if (!open.ok) return { ok: false, stage: 'project', errors: open.errors }
     if (!open.project.program) return { ok: false, stage: 'project', errors: ['no program.json yet — save the flows first'] }
@@ -250,6 +288,7 @@ function registerIpc(): void {
     if (!r.ok) return { ok: false, stage: 'download', errors: [`the runtime refused: ${r.msg ?? r.err ?? 'no reason given'}`] }
     if (r.crc !== c.rt.crc)
       return { ok: false, stage: 'download', errors: [`the runtime answered CRC ${String(r.crc)}, expected ${c.rt.crc}`] }
+    auth.note('download', `${basename(projectDir)}/program.rt.json · ${c.rt.flows.length} flows · CRC ${c.rt.crc}`) // design N10: online change
     return { ok: true, rt: c.rt, file: w.file, downloaded: true }
   })
 
@@ -366,8 +405,11 @@ function registerIpc(): void {
     if (!d.success) return { ok: false, errors: ['BAD_REQUEST: ' + (d.error.issues[0]?.message ?? '')] }
     const bad = (d.data.widgets as WidgetSpec[]).map(widgetProblem).find(Boolean)
     if (bad) return { ok: false, errors: [bad] }
+    const denied = auth.allow('dashboard:edit', 'save dashboards.json')
+    if (denied) return { ok: false, errors: [denied] }
     try {
       await writeFile(joinPath(projectDir, 'dashboards.json'), JSON.stringify(d.data, null, 2) + '\n', 'utf8')
+      auth.note('save_dashboards', `${d.data.widgets.length} widgets`)
       return { ok: true }
     } catch (err) {
       return { ok: false, errors: [(err as Error).message] }
@@ -377,6 +419,8 @@ function registerIpc(): void {
     if (!trusted(e) || !win) return { ok: false, errors: ['DENIED'] }
     const p = WindowQ.extend({ user: z.string().max(48) }).safeParse(payload)
     if (!p.success) return { ok: false, errors: ['BAD_REQUEST'] }
+    const denied = auth.allow('data:export', 'export the shift report')
+    if (denied) return { ok: false, errors: [denied] }
     const r = await reportOf(p.data, EXPORT_PARTS_MAX) // the file keeps every part; the screen the newest PARTS_MAX
     if (!r.ok) return { ok: false, errors: [r.why] }
     const stamp = new Date(r.report.window.from)
@@ -393,7 +437,8 @@ function registerIpc(): void {
     if (pick.canceled || !pick.filePath) return { ok: false, cancelled: true, errors: [] }
     const file = /\.xlsx$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.xlsx'
     try {
-      await writeFile(file, await reportWorkbook(r.report, basename(projectDir ?? 'project'), p.data.user))
+      await writeFile(file, await reportWorkbook(r.report, basename(projectDir ?? 'project'), auth.who)) // step 44: the session's name
+      auth.note('report_export', `${r.report.window.label} → ${basename(file)} (${r.report.oee.total} parts)`)
       return { ok: true, file }
     } catch (err) {
       return { ok: false, errors: [`could not write ${file}: ${(err as Error).message}`] }
@@ -438,6 +483,45 @@ function registerIpc(): void {
     }
   })
 
+  // ---------------------------------------------------------------- step 44 · N10 Admin: login, users, audit
+  const Cred = z.object({ name: z.string().max(64), password: z.string().max(256) })
+  ipcMain.handle(IPC.authState, async (e) => (trusted(e) ? auth.state() : { user: null, setup: false, problem: 'DENIED' }))
+  ipcMain.handle(IPC.authSetup, async (e, payload: unknown) => {
+    const p = Cred.safeParse(payload)
+    return trusted(e) && p.success ? auth.setup(p.data.name, p.data.password) : { ok: false, why: 'DENIED' }
+  })
+  ipcMain.handle(IPC.authLogin, async (e, payload: unknown) => {
+    const p = Cred.safeParse(payload)
+    return trusted(e) && p.success ? auth.login(p.data.name, p.data.password) : { ok: false, why: 'DENIED' }
+  })
+  ipcMain.handle(IPC.authLogout, async (e) => (trusted(e) ? auth.logout() : { user: null, setup: false }))
+  ipcMain.handle(IPC.authSign, async (e, payload: unknown) => {
+    const p = Cred.extend({ action: ACTIONS_Z }).safeParse(payload)
+    return trusted(e) && p.success ? auth.sign(p.data.name, p.data.password, p.data.action) : { ok: false, why: 'DENIED' }
+  })
+  ipcMain.handle(IPC.authPassword, async (e, payload: unknown) => {
+    const p = z.object({ old: z.string().max(256), password: z.string().max(256) }).safeParse(payload)
+    return trusted(e) && p.success ? auth.changePassword(p.data.old, p.data.password) : { ok: false, why: 'DENIED' }
+  })
+  ipcMain.handle(IPC.authUsers, async (e) => (trusted(e) ? auth.list() : { ok: false, why: 'DENIED' }))
+  ipcMain.handle(IPC.authSaveUser, async (e, payload: unknown) => {
+    const p = z
+      .object({
+        name: z.string().max(64),
+        role: ROLE_Z.optional(),
+        password: z.string().max(256).optional(),
+        disabled: z.boolean().optional(),
+        isNew: z.boolean().optional()
+      })
+      .safeParse(payload)
+    return trusted(e) && p.success ? auth.saveUser(p.data) : { ok: false, why: 'DENIED' }
+  })
+  ipcMain.handle(IPC.auditList, async (e, payload: unknown) => {
+    if (!trusted(e)) return []
+    const p = z.object({ user: z.string().max(64).optional(), text: z.string().max(128).optional(), limit: z.number().int().min(1).max(5000).optional() }).safeParse(payload ?? {})
+    return auditRows(await studioAudit.lines(), await runtimeAudit(projectDir), p.success ? (p.data as AuditQuery) : {})
+  })
+
   bridge.on('status', (s) => sendTo(win, IPC.runtimeStatus, s))
   bridge.on('state', (s) => sendTo(win, IPC.runtimeState, s))
   bridge.on('event', (ev) => sendTo(win, IPC.runtimeEvent, ev))
@@ -455,6 +539,9 @@ app.whenReady().then(() => {
   } catch (err) {
     console.error('alarm history not available:', (err as Error).message) // the app runs on; History / Top 10 stay empty
   }
+  const dataDir = process.env.SPM_STUDIO_DATA ?? app.getPath('userData') // step 44: users.json + audit.log
+  studioAudit = new StudioAuditFile(joinPath(dataDir, 'audit.log'))
+  auth = new AuthCore(argon2Hasher, new UsersFileStore(joinPath(dataDir, 'users.json')), (l) => studioAudit.add(l))
   registerIpc()
   Menu.setApplicationMenu(buildMenu((cmd) => sendTo(win, IPC.menuCommand, cmd), isDev))
   createWindow()

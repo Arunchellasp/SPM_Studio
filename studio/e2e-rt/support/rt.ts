@@ -5,7 +5,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { hash } from '@node-rs/argon2'
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+
+// step 44: spm_rt (C, the system's tz database) and the studio (ICU) must agree on local time — the audit view merges their
+// stamps. A TZ the C library does not know (no zoneinfo file) would be UTC there and local in the studio: use UTC for both.
+if (process.env.TZ && process.platform !== 'win32' && !existsSync(join('/usr/share/zoneinfo', process.env.TZ))) process.env.TZ = 'UTC'
 
 export const STUDIO = resolve(__dirname, '../..')
 export const REPO = resolve(STUDIO, '..')
@@ -64,14 +69,57 @@ export class Runtime {
   }
 }
 
-export async function launchStudio(port: number): Promise<{ app: ElectronApplication; page: Page }> {
+/** step 44: the test users (argon2id, as the studio writes them) and their passwords — test values */
+export const TEST_USERS: [string, string, string][] = [
+  ['B. Lead', 'Admin', 'lead-test-pass'],
+  ['A. Engineer', 'Engineer', 'engineer-test-pass'],
+  ['O. Operator', 'Operator', 'operator-test-pass']
+]
+export const passwordOf = (name: string): string => TEST_USERS.find((u) => u[0] === name)![2]
+
+/** step 44: the studio's data folder (users.json + audit.log) for one test; seeded = the three test users */
+export async function studioData(seeded = true): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'spm-studio-data-'))
+  if (seeded) {
+    const users = await Promise.all(
+      TEST_USERS.map(async ([name, role, pw]) => ({ name, role, hash: await hash(pw), created: '2026-12-01 06:00:00.000', by: 'B. Lead' }))
+    )
+    writeFileSync(join(dir, 'users.json'), JSON.stringify({ schema: 'spm.users/1', users }, null, 2))
+  }
+  return dir
+}
+
+/** step 44: log in through the header's dialog (the session is main's) */
+export async function loginAs(page: Page, name: string, password = passwordOf(name)): Promise<void> {
+  const user = page.getByTestId('header-user')
+  await expect(user).not.toHaveText('')
+  if ((await user.textContent()) !== 'Log in') {
+    await user.click()
+    await expect(user).toHaveText('Log in')
+  }
+  await user.click()
+  const dlg = page.getByRole('dialog', { name: 'Log in' })
+  await dlg.getByLabel('Name').fill(name)
+  await dlg.getByLabel('Password').fill(password)
+  await dlg.getByRole('button', { name: 'Log in' }).click()
+  await expect(user).toContainText(name)
+}
+
+/** the built app on `port`; step 44: with its own data folder, logged in as `as` (null = nobody) */
+export async function launchStudio(
+  port: number,
+  opts: { data?: string; as?: string | null } = {}
+): Promise<{ app: ElectronApplication; page: Page; data: string }> {
+  const data = opts.data ?? (await studioData())
   const app = await electron.launch({
     args: [join(STUDIO, 'out/main/index.js'), ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
-    env: { ...process.env, SPM_RUNTIME_URL: `ws://127.0.0.1:${port}`, SPM_DISABLE_GPU: '1', NODE_ENV: 'production' }
+    env: { ...process.env, SPM_RUNTIME_URL: `ws://127.0.0.1:${port}`, SPM_DISABLE_GPU: '1', NODE_ENV: 'production', SPM_STUDIO_DATA: data }
   })
   const page = await app.firstWindow()
   await page.setViewportSize({ width: 1920, height: 1080 })
-  return { app, page }
+  const as = opts.as === undefined ? 'A. Engineer' : opts.as
+  if (as) await loginAs(page, as)
+  return { app, page, data }
 }
 
 /** Tags › Open project… with the folder dialog answered in main */

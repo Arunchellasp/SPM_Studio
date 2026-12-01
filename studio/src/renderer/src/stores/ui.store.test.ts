@@ -4,7 +4,7 @@ import { machineFrom, useLive } from './live.store'
 import { fakeRuntime } from './test-runtime'
 
 describe('ui store', () => {
-  beforeEach(() => useUi.setState({ activeScreen: 'operate', mode: 'Auto', alarms: [] }))
+  beforeEach(() => useUi.setState({ activeScreen: 'operate', mode: 'Auto', alarms: [], userName: 'A. Engineer', userRole: 'Engineer' }))
 
   it('opens a screen', () => {
     useUi.getState().openScreen('tags')

@@ -1,3 +1,5 @@
+import { may } from '@shared/roles'
+import { useUi } from '../../stores/ui.store'
 import { useEffect, useMemo, useState } from 'react'
 import { AddressDialog } from './address-dialog.view'
 import { ScaleDialog } from './scale-dialog.view'
@@ -47,6 +49,8 @@ export function TagsScreen({ screen }: { screen: ScreenDef }): React.JSX.Element
   const copyStation = useProject((s) => s.copyStation)
   const exportTags = useProject((s) => s.exportTags)
   const readImport = useProject((s) => s.readImport)
+  const role = useUi((s) => s.userRole) // step 44: an Operator never writes tags
+  const mayEdit = may(role, 'tags:edit')
   const applyImport = useProject((s) => s.applyImport)
   const importing = useProject((s) => s.importing)
   const cancelImport = useProject((s) => s.cancelImport)
@@ -112,7 +116,7 @@ export function TagsScreen({ screen }: { screen: ScreenDef }): React.JSX.Element
       )}
       {project && (
         <>
-          <Button size="md" variant="quiet" onClick={() => void readImport()} disabled={busy} title="Excel / CSV → tag table (preview first)">
+          <Button size="md" variant="quiet" onClick={() => void readImport()} disabled={busy || !mayEdit} title="Excel / CSV → tag table (preview first)">
             Import…
           </Button>
           <Button size="md" variant="quiet" onClick={() => void exportTags()} disabled={busy} title="tag table → Excel / CSV">
@@ -123,7 +127,14 @@ export function TagsScreen({ screen }: { screen: ScreenDef }): React.JSX.Element
       <Button size="md" icon={<Icon name="open" />} onClick={() => void open()} disabled={busy}>
         Open project…
       </Button>
-      <Button size="md" variant={dirty ? 'primary' : 'default'} icon={<Icon name="save" />} onClick={() => void save()} disabled={busy || !project}>
+      <Button
+        size="md"
+        variant={dirty ? 'primary' : 'default'}
+        icon={<Icon name="save" />}
+        onClick={() => void save()}
+        disabled={busy || !project || !mayEdit}
+        title={mayEdit ? 'Save tags.json (Ctrl+S)' : `Your role (${role}) may not change tags`}
+      >
         Save
       </Button>
     </>

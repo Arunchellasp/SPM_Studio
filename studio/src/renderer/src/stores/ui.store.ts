@@ -14,15 +14,21 @@ import { sortAlarms, topAlarm } from '../features/alarms/alarms'
 import { alarmFrom, applyAlarm } from '@shared/alarms'
 import type { Alarm, MachineEvent, MachineState, Mode } from '../model/machine'
 import type { Role } from '@shared/roles'
+import type { AuthResult, AuthState } from '@shared/auth'
 import { useLive } from './live.store'
 import { runtimeCommand } from './runtime-command'
 
 interface UiState {
   // shell context
   cellName: string
+  /** step 44: the logged-in user ('' = nobody — a Viewer, who may still Stop) — what main's session says */
   userName: string
-  /** step 32: the logged-in user's role (sample data until the login of phase J) */
+  /** step 32 · step 44: the logged-in user's role; main checks it again on every action */
   userRole: Role
+  /** step 44: the session as main knows it (null until it answered) */
+  auth: AuthState | null
+  /** the login dialog is open (header › Log in) */
+  loginOpen: boolean
   activeScreen: string
   // machine: STOPPED / Auto until the runtime has sent its state (step 32)
   machineState: MachineState
@@ -38,12 +44,26 @@ interface UiState {
   ackAlarm: (code: string) => void
   ackTopAlarm: () => void
   setTheme: (t: Theme) => void
+  // step 44 · N10: login / logout — main holds the session, the store shows it
+  refreshAuth: () => Promise<void>
+  login: (name: string, password: string) => Promise<AuthResult>
+  setup: (name: string, password: string) => Promise<AuthResult>
+  logout: () => Promise<void>
+  showLogin: (open: boolean) => void
 }
+
+const fromAuth = (a: AuthState): Pick<UiState, 'auth' | 'userName' | 'userRole'> => ({
+  auth: a,
+  userName: a.user?.name ?? '',
+  userRole: a.user?.role ?? 'Viewer'
+})
 
 export const useUi = create<UiState>((set) => ({
   cellName: DEMO_CELL.name, // from the sample data (step 11), later from the project file
-  userName: DEMO_CELL.user,
-  userRole: DEMO_CELL.role,
+  userName: '', // step 44: nobody until main's session says who (refreshAuth at start)
+  userRole: 'Viewer',
+  auth: null,
+  loginOpen: false,
   // a plain id, not SCREENS[0].id: screens.ts imports screen views that use this store,
   // so importing screens.ts here would be a circle (found in step 10)
   activeScreen: 'operate',
@@ -66,7 +86,22 @@ export const useUi = create<UiState>((set) => ({
     applyTheme(theme)
     saveTheme(theme)
     set({ theme })
-  }
+  },
+  refreshAuth: async () => {
+    if (window.spm?.auth) set(fromAuth(await window.spm.auth.state()))
+  },
+  login: async (name, password) => {
+    const r = await window.spm.auth.login(name, password)
+    if (r.ok) set({ ...fromAuth(r.state), loginOpen: false })
+    return r
+  },
+  setup: async (name, password) => {
+    const r = await window.spm.auth.setup(name, password)
+    if (r.ok) set({ ...fromAuth(r.state), loginOpen: false })
+    return r
+  },
+  logout: async () => set(fromAuth(await window.spm.auth.logout())),
+  showLogin: (loginOpen) => set({ loginOpen })
 }))
 
 /** step 32: the header shows what the runtime says (kept as it was when the link drops) */

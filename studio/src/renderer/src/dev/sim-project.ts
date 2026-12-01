@@ -16,14 +16,18 @@ import { checkTags, issueText } from '@shared/tags-rules'
 import { compile, describe as compileLine } from '@shared/compile'
 import type { CommandResult } from '@shared/ipc'
 import { formatRecipeFile, valueRefusal, type RecipeFile } from '@shared/recipes'
+import { recipeGate, type AuthCore } from '@shared/auth'
 
 // step 40: the demo's recipes/*.json, kept here after a save (the browser has no disk)
-const demoRecipes = Object.values(import.meta.glob('../../../../../projects/demo/recipes/*.json', { eager: true, import: 'default' })) as RecipeFile[]
+const demoRecipes = Object.values(
+  import.meta.glob('../../../../../projects/demo/recipes/*.json', { eager: true, import: 'default' })
+) as RecipeFile[]
 
 /** step 34: the simulator's runtime takes the download (cmd download, like over the WebSocket) */
 export type SimDownload = (op: string, args: Record<string, unknown>) => Promise<CommandResult>
 
-export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project' | 'onMenu'> {
+/** step 44: with `auth`, the same checks as main (the browser simulator's session); without, a plain stand-in */
+export function makeSimProject(command?: SimDownload, auth?: AuthCore): Pick<StudioApi, 'project' | 'onMenu'> {
   // ?project=big in the address → a 1000-tag project (N03 speed test, step 18)
   const big = typeof location !== 'undefined' && new URLSearchParams(location.search).get('project') === 'big'
   const name = big ? 'big-1000' : 'demo'
@@ -47,6 +51,16 @@ export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project'
       // step 40: like main — the values against tags.json, then 'write' recipes/<id>.json
       saveRecipe: async (recipe) => {
         if (recipe.schema !== 'spm.recipe/1') return { ok: false, errors: ['schema: must be "spm.recipe/1"'] }
+        let gated: { action: string; detail: string }[] = []
+        if (auth) {
+          const old = recipeDisk.has(recipe.id) ? (JSON.parse(recipeDisk.get(recipe.id)!) as RecipeFile) : null
+          const g = recipeGate(old, recipe, auth.current, (n) => auth.takeSignature(n))
+          if (!g.ok) {
+            auth.note('denied', `save recipe ${recipe.id} — ${g.why}`)
+            return { ok: false, errors: [g.why] }
+          }
+          gated = g.audit
+        }
         const tags = (JSON.parse(disk) as TagFile).tags
         for (const v of recipe.versions) {
           const bad = valueRefusal(tags, v.values)
@@ -55,21 +69,27 @@ export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project'
         const text = formatRecipeFile(recipe)
         const changed = text !== recipeDisk.get(recipe.id)
         recipeDisk.set(recipe.id, text)
+        for (const a of gated) auth?.note(a.action, a.detail)
         return { ok: true, changed, file: `(browser) projects/${name}/recipes/${recipe.id}.json` }
       },
       save: async (tags) => {
         if (tags.schema !== 'spm.tags/1') return { ok: false, errors: ['schema: must be "spm.tags/1"'] }
+        const denied = auth?.allow('tags:edit', 'save tags.json')
+        if (denied) return { ok: false, errors: [denied] }
         const issues = checkTags(tags.tags) // same last gate as main (step 20)
         if (issues.length) return { ok: false, errors: issues.map(issueText) }
         const text = formatTagFile(tags)
         const changed = text !== disk
         disk = text
+        auth?.note('save_tags', `${name}/tags.json (${tags.tags.length} tags)`)
         return { ok: true, changed, file: `(browser) projects/${name}/tags.json` }
       },
       // step 22: no files in a browser — export only says where it would go; import returns a fixed
       // 'edited in Excel' sheet: one tag changed, two new, one bad row (for the import preview tests)
       // step 34: like main — compile the SAVED files, 'write' program.rt.json, optionally download
       build: async (download) => {
+        const denied = download ? auth?.allow('download', 'build + download') : null // a build only compiles the saved files
+        if (denied) return { ok: false, stage: 'project', errors: [denied] }
         if (!programDisk) return { ok: false, stage: 'project', errors: ['no program.json yet — save the flows first'] }
         const c = compile(JSON.parse(programDisk) as ProgramFile, JSON.parse(disk) as TagFile)
         if (!c.ok) return { ok: false, stage: 'compile', errors: c.errors.map(compileLine) }
@@ -77,13 +97,17 @@ export function makeSimProject(command?: SimDownload): Pick<StudioApi, 'project'
         if (!download) return { ok: true, rt: c.rt, file, downloaded: false }
         const r = command ? await command('download', { rt: c.rt }) : { ok: false, msg: 'no runtime' }
         if (!r.ok) return { ok: false, stage: 'download', errors: [`the runtime refused: ${r.msg ?? r.err ?? 'no reason given'}`] }
+        auth?.note('download', `${name}/program.rt.json · ${c.rt.flows.length} flows · CRC ${c.rt.crc}`)
         return { ok: true, rt: c.rt, file, downloaded: true }
       },
       saveProgram: async (program) => {
         if (program.schema !== 'spm.program/1') return { ok: false, errors: ['schema: must be "spm.program/1"'] }
+        const denied = auth?.allow('program:edit', 'save program.json')
+        if (denied) return { ok: false, errors: [denied] }
         const text = formatProgramFile(program)
         const changed = text !== programDisk
         programDisk = text
+        auth?.note('save_program', `${name}/program.json (${program.flows.length} flows)`)
         return { ok: true, changed, file: `(browser) projects/${name}/program.json` }
       },
       exportTags: async () => ({ ok: true, file: `(browser) projects/${name}/${name}-tags.xlsx` }),

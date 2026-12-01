@@ -38,6 +38,17 @@ const api: StudioApi = {
     saveDashboards: (d) => ipcRenderer.invoke(IPC.dataSaveDashboards, d),
     exportReport: (q) => ipcRenderer.invoke(IPC.dataExport, q)
   },
+  auth: {
+    state: () => ipcRenderer.invoke(IPC.authState),
+    setup: (name, password) => ipcRenderer.invoke(IPC.authSetup, { name, password }),
+    login: (name, password) => ipcRenderer.invoke(IPC.authLogin, { name, password }),
+    logout: () => ipcRenderer.invoke(IPC.authLogout),
+    sign: (name, password, action) => ipcRenderer.invoke(IPC.authSign, { name, password, action }),
+    changePassword: (old, password) => ipcRenderer.invoke(IPC.authPassword, { old, password }),
+    users: () => ipcRenderer.invoke(IPC.authUsers),
+    saveUser: (c) => ipcRenderer.invoke(IPC.authSaveUser, c),
+    audit: (q) => ipcRenderer.invoke(IPC.auditList, q)
+  },
   alarms: {
     list: (q) => ipcRenderer.invoke(IPC.alarmHistory, q),
     top: (days) => ipcRenderer.invoke(IPC.alarmTop, { days })

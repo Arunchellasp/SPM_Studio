@@ -49,7 +49,8 @@ export function editView(r: RecipeFile, x: RecipeContext): View {
 }
 export function approveView(v: RecipeVersion | undefined, x: RecipeContext): View {
   if (!v || v.status !== 'pending') return off('Only a version waiting for approval')
-  if (!may(x.role, 'recipe:approve')) return off(`Your role (${x.role}) may not approve recipes`)
+  // step 44: the approver signs with name + password (an Admin, not the author) — whoever is logged in opens the dialog
+  if (!may(x.role, 'recipe:approve') && !may(x.role, 'recipe:edit')) return off(`Your role (${x.role}) may not handle recipe approvals`)
   return on
 }
 /** Load to machine: a released version, the runtime online, a role that may, the program not running */

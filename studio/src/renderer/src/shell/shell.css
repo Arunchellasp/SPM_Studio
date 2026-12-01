@@ -96,6 +96,38 @@
   color: var(--header-muted);
   white-space: nowrap;
 }
+/* step 44: the user is a button — log in / log out */
+.header-login {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.header-login:hover,
+.header-login:focus-visible {
+  border-color: var(--header-muted);
+  color: #fff;
+}
+.header-role {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 420px;
+}
+.login-note {
+  margin: 0;
+  max-width: 460px;
+}
+.login-problem {
+  color: var(--p1, #d32f2f);
+}
 .mono {
   font-family: var(--mono);
 }

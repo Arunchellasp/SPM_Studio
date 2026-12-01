@@ -60,7 +60,7 @@ describe('recipes (step 40): the life of a version — draft, approval with four
       why: 'v2 is waiting for approval — approve or reject it first'
     })
     // released and no draft: a change is v3
-    const rel = ok(approve(p, 2, 'B. Lead', 'Engineer', at))
+    const rel = ok(approve(p, 2, 'B. Lead', 'Admin', at))
     const v3 = ok(saveDraft(rel, tags, { RP_SealTime: 1800 }, 'Next', 'A. Engineer', at))
     expect(v3.versions.map((v) => [v.version, v.status])).toEqual([
       [1, 'released'],
@@ -69,23 +69,24 @@ describe('recipes (step 40): the life of a version — draft, approval with four
     ])
   })
 
-  it('U-40.8 approval rules: something changed, four eyes, role Engineer, reject with why; released versions are final', () => {
+  it('U-40.8 approval rules: something changed, four eyes, role Admin (step 44, design N10), reject with why; released versions are final', () => {
     const same = ok(saveDraft(A12, tags, { RP_SealTime: 1200 }, 'No change', 'A. Engineer', at))
     expect(requestApproval(same, tags, 2)).toEqual({ ok: false, why: 'Nothing changed against v1' })
     expect(requestApproval(A12, tags, 1)).toEqual({ ok: false, why: 'v1 is not a draft' })
     const p = ok(requestApproval(A12, tags, 2))
-    expect(approve(p, 2, 'a. engineer ', 'Engineer', at)).toEqual({
+    expect(approve(p, 2, 'a. engineer ', 'Admin', at)).toEqual({
       ok: false,
       why: 'Four eyes: A. Engineer wrote v2 and may not approve it'
     })
     expect(approve(p, 2, 'B. Lead', 'Technician', at)).toEqual({ ok: false, why: 'Your role (Technician) may not approve recipes' })
-    expect(approve(p, 2, '', 'Engineer', at)).toEqual({ ok: false, why: 'Enter the name of the person who approves' })
-    expect(approve(A12, 2, 'B. Lead', 'Engineer', at)).toEqual({ ok: false, why: 'v2 is not waiting for approval' })
-    const back = ok(reject(p, 2, 'B. Lead', 'Engineer', 'Test on 10 parts first', at))
+    expect(approve(p, 2, 'B. Lead', 'Engineer', at)).toEqual({ ok: false, why: 'Your role (Engineer) may not approve recipes' })
+    expect(approve(p, 2, '', 'Admin', at)).toEqual({ ok: false, why: 'Enter the name of the person who approves' })
+    expect(approve(A12, 2, 'B. Lead', 'Admin', at)).toEqual({ ok: false, why: 'v2 is not waiting for approval' })
+    const back = ok(reject(p, 2, 'B. Lead', 'Admin', 'Test on 10 parts first', at))
     expect(back.versions[1]!.status).toBe('draft')
     expect(back.versions[1]!.rejected).toEqual({ by: 'B. Lead', at, why: 'Test on 10 parts first' })
-    expect(reject(p, 2, 'B. Lead', 'Engineer', ' ', at)).toEqual({ ok: false, why: 'Say why it is rejected' })
-    const rel = ok(approve(p, 2, 'B. Lead', 'Engineer', at))
+    expect(reject(p, 2, 'B. Lead', 'Admin', ' ', at)).toEqual({ ok: false, why: 'Say why it is rejected' })
+    const rel = ok(approve(p, 2, 'B. Lead', 'Admin', at))
     expect(rel.versions[1]).toMatchObject({ status: 'released', approved_by: 'B. Lead', approved_at: at })
     expect(releasedOf(rel)!.version).toBe(2)
     expect(

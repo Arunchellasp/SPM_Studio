@@ -6,5 +6,5 @@
     "outDir": "node_modules/.tsbuild/e2e",
     "tsBuildInfoFile": "node_modules/.tsbuild/e2e.tsbuildinfo"
   },
-  "include": ["playwright.config.ts", "playwright.rt.config.ts", "e2e/**/*.ts", "e2e-rt/**/*.ts"]
+  "include": ["playwright.config.ts", "playwright.rt.config.ts", "e2e/**/*.ts", "e2e-rt/**/*.ts", "src/renderer/src/dev/sim-passwords.ts"]
 }

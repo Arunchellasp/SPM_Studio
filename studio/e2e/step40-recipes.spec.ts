@@ -3,6 +3,7 @@
  * the list of the demo's recipes, compare with changed rows, a draft → approval (four eyes) → released → load,
  * and load refused while the program runs.
  */
+import { SIM_PASSWORDS } from '../src/renderer/src/dev/sim-passwords'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const item = (page: Page, id: string, v: number): Locator => page.getByTestId(`item-${id}-v${v}`)
@@ -59,9 +60,16 @@ test('UI-40.2 a change: draft value + note, Request approval, four eyes refuses 
   await expect(page.getByLabel('RP_SealTime in v2')).toHaveCount(0) // waiting: not editable
   await page.getByRole('button', { name: 'Approve…' }).click()
   const dlg = page.getByRole('dialog', { name: 'Approve A-12 v2' })
+  // step 44: the approver signs with name + password; the author may not, an Engineer may not (Admin only)
+  await dlg.getByLabel('Approved by').fill('A. Engineer')
+  await dlg.getByLabel('Approver’s password').fill(SIM_PASSWORDS['A. Engineer']!)
   await dlg.getByRole('button', { name: 'Approve' }).click()
   await expect(dlg).toContainText('Four eyes: A. Engineer wrote v2 and may not approve it')
   await dlg.getByLabel('Approved by').fill('B. Lead')
+  await dlg.getByLabel('Approver’s password').fill('not-the-password')
+  await dlg.getByRole('button', { name: 'Approve' }).click()
+  await expect(dlg).toContainText('Wrong name or password')
+  await dlg.getByLabel('Approver’s password').fill(SIM_PASSWORDS['B. Lead']!)
   await dlg.getByRole('button', { name: 'Approve' }).click()
   await expect(item(page, 'A-12', 2)).toContainText('v2 · released')
   await expect(page.getByTestId('version-meta')).toContainText('approved by B. Lead')

@@ -5,7 +5,7 @@ import { StatePill } from '../components/state-pill.view'
 import { COMMANDS, MODES } from '@shared/packml'
 import { useLive } from '../stores/live.store'
 import { runtimeCommand } from '../stores/runtime-command'
-import { confirmDialog } from '../stores/feedback.store'
+import { confirmDialog, toast } from '../stores/feedback.store'
 import type { PackMode } from '@shared/packml'
 import { useUi } from '../stores/ui.store'
 import { commandView, modeView, type CommandContext } from './machine-commands'
@@ -38,7 +38,6 @@ export async function changeMode(from: PackMode, to: PackMode, setMode: (m: Pack
 
 export function Header(): React.JSX.Element {
   const cellName = useUi((s) => s.cellName)
-  const userName = useUi((s) => s.userName)
   const machineState = useUi((s) => s.machineState)
   const mode = useUi((s) => s.mode)
   const setMode = useUi((s) => s.setMode)
@@ -71,7 +70,7 @@ export function Header(): React.JSX.Element {
         {COMMANDS.map((c) => {
           const v = commandView(c, ctx)
           return (
-            <button key={c} disabled={!v.enabled} title={v.why} onClick={() => void runtimeCommand(c, { user: userName })}>
+            <button key={c} disabled={!v.enabled} title={v.why} onClick={() => void runtimeCommand(c)}>
               <Icon name={c} /> {LABEL[c]}
             </button>
           )
@@ -80,11 +79,42 @@ export function Header(): React.JSX.Element {
 
       <div className="header-side">
         <div className="header-user">
-          {userName} · <Clock />
+          <UserButton /> · <Clock />
         </div>
         <RuntimeLink />
       </div>
     </header>
+  )
+}
+
+/**
+ * Step 44 · N10: who is logged in — the name and role; click: log out. Nobody logged in: 'Log in' (a Viewer, who may
+ * still Stop the machine). The session is main's; this only shows it.
+ */
+function UserButton(): React.JSX.Element {
+  const user = useUi((s) => s.auth?.user)
+  const showLogin = useUi((s) => s.showLogin)
+  const logout = useUi((s) => s.logout)
+  if (!user)
+    return (
+      <button
+        className="header-login"
+        data-testid="header-user"
+        onClick={() => showLogin(true)}
+        title="Log in (nobody is logged in: Viewer)"
+      >
+        Log in
+      </button>
+    )
+  return (
+    <button
+      className="header-login"
+      data-testid="header-user"
+      title={`${user.name} · ${user.role} — click to log out`}
+      onClick={() => void logout().then(() => toast(`${user.name} logged out`, 'info'))}
+    >
+      {user.name} <span className="header-role">{user.role}</span>
+    </button>
   )
 }
 

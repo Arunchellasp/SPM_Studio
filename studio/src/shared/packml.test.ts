@@ -48,9 +48,9 @@ describe('PackML model (step 32)', () => {
   })
 
   it('U-32.5 roles: Stop for everyone; Start / Hold / Reset from Operator up; mode from Technician, Maintenance only Engineer', () => {
-    expect(ROLES.filter((r) => may(r, 'stop'))).toEqual(['Viewer', 'Operator', 'Technician', 'Engineer'])
-    expect(ROLES.filter((r) => may(r, 'start'))).toEqual(['Operator', 'Technician', 'Engineer'])
-    expect(ROLES.filter((r) => may(r, 'mode:Manual'))).toEqual(['Technician', 'Engineer'])
-    expect(ROLES.filter((r) => may(r, 'mode:Maintenance'))).toEqual(['Engineer'])
+    expect(ROLES.filter((r) => may(r, 'stop'))).toEqual(['Viewer', 'Operator', 'Technician', 'Engineer', 'Admin'])
+    expect(ROLES.filter((r) => may(r, 'start'))).toEqual(['Operator', 'Technician', 'Engineer', 'Admin'])
+    expect(ROLES.filter((r) => may(r, 'mode:Manual'))).toEqual(['Technician', 'Engineer', 'Admin'])
+    expect(ROLES.filter((r) => may(r, 'mode:Maintenance'))).toEqual(['Engineer', 'Admin'])
   })
 })

@@ -9,8 +9,9 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import WebSocket from 'ws'
+import { launchStudio } from './support/rt'
 
 const STUDIO = resolve(__dirname, '..')
 const REPO = resolve(STUDIO, '..')
@@ -74,12 +75,7 @@ test.beforeAll(async () => {
     })
   )
   await startRuntime()
-  app = await electron.launch({
-    args: [join(STUDIO, 'out/main/index.js'), ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
-    env: { ...process.env, SPM_RUNTIME_URL: `ws://127.0.0.1:${PORT}`, SPM_DISABLE_GPU: '1', NODE_ENV: 'production' }
-  })
-  page = await app.firstWindow()
-  await page.setViewportSize({ width: 1920, height: 1080 })
+  ;({ app, page } = await launchStudio(PORT)) // step 44: its own users.json, logged in as A. Engineer
 })
 
 test.afterAll(async () => {

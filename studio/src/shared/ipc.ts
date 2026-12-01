@@ -26,7 +26,16 @@ export const IPC = {
   dataWidgets: 'data:widgets', // step 43: the dashboard's widgets of a window
   dataDashboards: 'data:dashboards', // step 43: dashboards.json of the project
   dataSaveDashboards: 'data:save-dashboards',
-  dataExport: 'data:export' // step 43: the shift report as .xlsx (save dialog)
+  dataExport: 'data:export', // step 43: the shift report as .xlsx (save dialog)
+  authState: 'auth:state', // step 44 · N10: who is logged in (main holds the session)
+  authSetup: 'auth:setup', // step 44: the first Admin (only while there are no users)
+  authLogin: 'auth:login',
+  authLogout: 'auth:logout',
+  authSign: 'auth:sign', // step 44: a signature (name + password) for one action — the recipe approval
+  authPassword: 'auth:password', // step 44: change one's own password
+  authUsers: 'auth:users', // step 44: the users (Admin)
+  authSaveUser: 'auth:save-user',
+  auditList: 'audit:list' // step 44: the audit trail — the studio's audit.log and spm_rt's, merged
 } as const
 
 export interface AppInfo {
@@ -159,12 +168,27 @@ export interface StudioApi {
   }
   /** step 43 · N09 Data: production log, OEE, dashboards, the shift report */
   data: DataApi
+  /** step 44 · N10 Admin: login, users, the audit trail (main checks every action against the session's role) */
+  auth: AuthApi
   /** step 42: Export CSV — main asks where (save dialog, the project folder first) and writes the text */
   saveCsv(name: string, text: string): Promise<ProjectExportResult>
   /** step 41: the alarm history (SQLite in main, memory in the browser simulator) */
   alarms: import('./alarm-history').AlarmHistoryApi
   /** File menu (Ctrl+O, Ctrl+S) */
   onMenu(cb: (cmd: MenuCommand) => void): () => void
+}
+
+// ------------------------------------------------------------------ step 44 · N10 Admin
+export interface AuthApi {
+  state(): Promise<import('./auth').AuthState>
+  setup(name: string, password: string): Promise<import('./auth').AuthResult>
+  login(name: string, password: string): Promise<import('./auth').AuthResult>
+  logout(): Promise<import('./auth').AuthState>
+  sign(name: string, password: string, action: import('./roles').Action): Promise<import('./auth').SignResult>
+  changePassword(old: string, password: string): Promise<import('./auth').AuthResult>
+  users(): Promise<{ ok: true; users: import('./auth').UserRow[] } | { ok: false; why: string }>
+  saveUser(c: import('./auth').UserChange): Promise<{ ok: true; users: import('./auth').UserRow[] } | { ok: false; why: string }>
+  audit(q: import('./auth').AuditQuery): Promise<import('./auth').AuditRow[]>
 }
 
 // ------------------------------------------------------------------ step 43 · N09 Data

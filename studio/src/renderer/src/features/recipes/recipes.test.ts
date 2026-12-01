@@ -41,9 +41,11 @@ describe('N06 Recipes (step 40): the list and why a button is off', () => {
     })
     expect(editView(A12, { ...X, role: 'Operator' }).why).toBe('Your role (Operator) may not change recipes')
     expect(approveView(A12.versions[1], X).why).toBe('Only a version waiting for approval')
-    expect(approveView({ ...A12.versions[1]!, status: 'pending' }, { ...X, role: 'Technician' }).why).toBe(
-      'Your role (Technician) may not approve recipes'
+    expect(approveView({ ...A12.versions[1]!, status: 'pending' }, { ...X, role: 'Operator' }).why).toBe(
+      'Your role (Operator) may not handle recipe approvals'
     )
+    // step 44: a Technician opens the dialog; the approver (an Admin) signs in it
+    expect(approveView({ ...A12.versions[1]!, status: 'pending' }, { ...X, role: 'Technician' }).enabled).toBe(true)
   })
 
   it('U-40.13 typed values and a new draft from a released version', () => {

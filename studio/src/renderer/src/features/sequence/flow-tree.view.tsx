@@ -23,6 +23,8 @@ export function FlowTree(): React.JSX.Element {
   const project = useProject((s) => s.project)
   const busy = useProject((s) => s.busy)
   const saveProgram = useProject((s) => s.saveProgram)
+  const role = useUi((s) => s.userRole) // step 44
+  const mayEdit = may(role, 'program:edit')
   const dirty = useProgramDirty() && !!project
   const dl = useDownloadView()
   const stations = stationsOf(project?.tags.tags, flows)
@@ -65,8 +67,14 @@ export function FlowTree(): React.JSX.Element {
           variant={dirty ? 'primary' : 'default'}
           icon={<Icon name="save" />}
           onClick={() => void saveProgram()}
-          disabled={busy || !project}
-          title={project ? `Save all flows to ${project.name}/program.json (Ctrl+S)` : 'Open a project in Tags first'}
+          disabled={busy || !project || !mayEdit}
+          title={
+            !mayEdit
+              ? `Your role (${role}) may not change the program`
+              : project
+                ? `Save all flows to ${project.name}/program.json (Ctrl+S)`
+                : 'Open a project in Tags first'
+          }
         >
           Save
         </Button>

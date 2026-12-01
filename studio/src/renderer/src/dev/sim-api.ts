@@ -14,6 +14,8 @@
  * frames every 20 ms, one sample per simulated 1 ms cycle, to onTrace.
  */
 import { makeSimProject } from './sim-project'
+import { simHasher, simUsers } from './sim-users'
+import { AuthCore, auditRows, type StudioAuditLine, type UsersFile } from '@shared/auth'
 import { PackMachine } from '@shared/packml-sim'
 import { FlowRunner } from '@shared/flow-sim'
 import { verifyRt } from '@shared/compile'
@@ -94,7 +96,22 @@ export function installSimApi(): void {
   // step 41: the alarm history of the simulator — every alarm event it sends, in memory (main: SQLite)
   const history = new MemoryAlarmHistory()
   const record = alarmRecorder((r) => history.add(r))
+  // step 44 · N10: the session, the users and both audit logs of the simulator (main: users.json, audit.log files)
+  const studioLines: StudioAuditLine[] = []
+  const runtimeLines: Record<string, unknown>[] = [] // what spm_rt would append to logs/audit.log (evt audit)
+  let usersFile: UsersFile | null = simUsers()
+  const auth = new AuthCore(
+    simHasher,
+    { load: async () => usersFile, save: async (f) => void (usersFile = structuredClone(f)) },
+    (l) => studioLines.push(l),
+    Date.now,
+    { name: 'A. Engineer', role: 'Engineer' }
+  )
   const emitEvent = (e: RuntimeEvent): void => {
+    if (e.ev === 'audit') {
+      const { ev: _ev, ts: _ts, t: _t, ...line } = e as RuntimeEvent & { t?: unknown }
+      runtimeLines.push(line)
+    }
     record(e)
     eventCbs.forEach((cb) => cb(e))
   }
@@ -309,7 +326,9 @@ export function installSimApi(): void {
       report: async (q) => {
         const p = prod()
         const win = p.windows.find((w) => w.key === q.window)
-        return win ? { ok: true, report: buildReport(p.data, win, p.now, IDEAL, q.recipe ?? '') } : { ok: false, why: `no window "${q.window}"` }
+        return win
+          ? { ok: true, report: buildReport(p.data, win, p.now, IDEAL, q.recipe ?? '') }
+          : { ok: false, why: `no window "${q.window}"` }
       },
       widgets: async (q) => {
         const p = prod()
@@ -323,10 +342,17 @@ export function installSimApi(): void {
       saveDashboards: async (d) => {
         const bad = d.widgets.map(widgetProblem).find(Boolean)
         if (bad) return { ok: false, errors: [bad] }
+        const denied = auth.allow('dashboard:edit', 'save dashboards.json')
+        if (denied) return { ok: false, errors: [denied] }
         dashboards = structuredClone(d)
         return { ok: true }
       },
-      exportReport: async (q) => ({ ok: true, file: `(browser) projects/demo/report-${q.window}.xlsx` })
+      exportReport: async (q) => {
+        const denied = auth.allow('data:export', 'export the shift report')
+        if (denied) return { ok: false, errors: [denied] }
+        auth.note('report_export', `${q.window} → report-${q.window}.xlsx`)
+        return { ok: true, file: `(browser) projects/demo/report-${q.window}.xlsx` }
+      }
     },
     saveCsv: async (name, text) => {
       // step 42: the browser has no save dialog of main — a download
@@ -346,8 +372,26 @@ export function installSimApi(): void {
       node: '—',
       platform: 'web'
     }),
+    auth: {
+      state: () => auth.state(),
+      setup: (n, p) => auth.setup(n, p),
+      login: (n, p) => auth.login(n, p),
+      logout: () => auth.logout(),
+      sign: (n, p, a) => auth.sign(n, p, a),
+      changePassword: (o, p) => auth.changePassword(o, p),
+      users: () => auth.list(),
+      saveUser: (c) => auth.saveUser(c),
+      audit: async (q) => auditRows(studioLines, runtimeLines, q)
+    },
     runtime: {
-      command,
+      // step 44: the same gate as main — the role may? the user's name is the session's
+      command: async (op, args = {}) => {
+        const g = auth.gate(op, args)
+        if (!g.ok) return g
+        const r = await command(op, g.args)
+        auth.commandDone(op, g.args, r.ok)
+        return r
+      },
       onStatus: (cb) => sub(statusCbs, cb, { ...status }),
       onState: (cb) => sub(stateCbs, cb),
       onEvent: (cb) => {
@@ -363,7 +407,7 @@ export function installSimApi(): void {
       },
       onTrace: (cb) => sub(traceCbs, cb) // step 42
     },
-    ...makeSimProject(command)
+    ...makeSimProject(command, auth)
   }
   window.spm = api
   window.spmSim = control
