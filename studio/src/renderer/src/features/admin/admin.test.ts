@@ -36,7 +36,7 @@ describe('N10 Admin screen (step 44): what it shows and allows', () => {
     expect([actionText('login_failed'), actionText('recipe_load'), actionText('denied')]).toEqual(['Login failed', 'Recipe load', 'Denied'])
     expect([auditTime('2026-12-01 06:10:00.123', '2026-12-01'), auditTime('2026-11-30 23:10:00.123', '2026-12-01')]).toEqual([
       '06:10:00',
-      '2026-11-30 23:10:00'
+      '30-11 23:10'
     ])
   })
 })

@@ -47,7 +47,7 @@ export function actionText(a: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-/** the time column: the day only when it is not today */
+/** the time column: today the time; another day 'DD-MM HH:MM' (fits the column — found on the PC: '2026-11-30 21:5…') */
 export function auditTime(stamp: string, today: string): string {
-  return stamp.startsWith(today) ? stamp.slice(11, 19) : stamp.slice(0, 19)
+  return stamp.startsWith(today) ? stamp.slice(11, 19) : `${stamp.slice(8, 10)}-${stamp.slice(5, 7)} ${stamp.slice(11, 16)}`
 }
