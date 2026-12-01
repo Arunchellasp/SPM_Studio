@@ -110,13 +110,35 @@ export function TagsScreen({ screen }: { screen: ScreenDef }): React.JSX.Element
     <>
       {project && (
         <>
-          <Button size="md" variant="quiet" icon={<Icon name="undo" />} aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" onClick={() => undo()} disabled={!canUndo} />
-          <Button size="md" variant="quiet" icon={<Icon name="redo" />} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" onClick={() => redo()} disabled={!canRedo} />
+          <Button
+            size="md"
+            variant="quiet"
+            icon={<Icon name="undo" />}
+            aria-label="Undo (Ctrl+Z)"
+            title="Undo (Ctrl+Z)"
+            onClick={() => undo()}
+            disabled={!canUndo}
+          />
+          <Button
+            size="md"
+            variant="quiet"
+            icon={<Icon name="redo" />}
+            aria-label="Redo (Ctrl+Y)"
+            title="Redo (Ctrl+Y)"
+            onClick={() => redo()}
+            disabled={!canRedo}
+          />
         </>
       )}
       {project && (
         <>
-          <Button size="md" variant="quiet" onClick={() => void readImport()} disabled={busy || !mayEdit} title="Excel / CSV → tag table (preview first)">
+          <Button
+            size="md"
+            variant="quiet"
+            onClick={() => void readImport()}
+            disabled={busy || !mayEdit}
+            title="Excel / CSV → tag table (preview first)"
+          >
             Import…
           </Button>
           <Button size="md" variant="quiet" onClick={() => void exportTags()} disabled={busy} title="tag table → Excel / CSV">
@@ -231,14 +253,32 @@ export function TagsScreen({ screen }: { screen: ScreenDef }): React.JSX.Element
           onChange={(e) => set({ type: e.target.value })}
           options={[{ value: 'all', label: 'Type: all' }, ...types.map((t) => ({ value: t, label: `Type: ${t}` }))]}
         />
-        <Segmented<KindGroup> label="Kind" className="tgs-kinds" options={KIND_GROUPS} value={filter.group} onChange={(group) => set({ group })} />
+        <Segmented<KindGroup>
+          label="Kind"
+          className="tgs-kinds"
+          options={KIND_GROUPS}
+          value={filter.group}
+          onChange={(group) => set({ group })}
+        />
         <span className="tgs-count" data-testid="grid-count" aria-live="polite">
           {countText(shown, rows.length)}
         </span>
-        <Button size="md" onClick={() => setBulk(true)} title="Generate I/O for a card · copy a station">
+        <Button
+          size="md"
+          onClick={() => setBulk(true)}
+          disabled={!mayEdit}
+          title={mayEdit ? 'Generate I/O for a card · copy a station' : `Your role (${role}) may not change tags`}
+        >
           Bulk…
         </Button>
-        <Button variant="primary" size="md" icon={<Icon name="plus" />} onClick={() => setAdding(true)}>
+        <Button
+          variant="primary"
+          size="md"
+          icon={<Icon name="plus" />}
+          onClick={() => setAdding(true)}
+          disabled={!mayEdit}
+          title={mayEdit ? undefined : `Your role (${role}) may not change tags`}
+        >
           New tag
         </Button>
       </div>

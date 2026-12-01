@@ -68,6 +68,7 @@ test('UI-44.2 the roadmap’s “done when”: an Operator cannot write tags —
   const save = page.getByRole('button', { name: 'Save', exact: true })
   await expect(save).toBeDisabled()
   await expect(save).toHaveAttribute('title', 'Your role (Operator) may not change tags')
+  await expect(page.getByRole('button', { name: 'New tag' })).toBeDisabled() // found on the PC: editing in memory, then refused at Save
   // and around the screens: the API itself (main's gate) refuses, in words
   const r = await page.evaluate(() => (window as unknown as Spm).spm.runtime.command('write', { tag: 8, value: true, user: 'A. Engineer' }))
   expect(r).toEqual({ ok: false, err: 'DENIED', msg: 'O. Operator (Operator) may not write tags' })

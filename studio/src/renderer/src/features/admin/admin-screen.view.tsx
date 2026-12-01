@@ -41,6 +41,10 @@ export function AdminScreen({ screen }: { screen: ScreenDef }): React.JSX.Elemen
         <div className="adm-col">
           <Account />
           <Users />
+          <Audit />
+        </div>
+        <div className="adm-col">
+          <Matrix />
           <Card title="Display">
             <div className="adm-row">
               <span className="adm-label" id="theme-label">
@@ -53,10 +57,6 @@ export function AdminScreen({ screen }: { screen: ScreenDef }): React.JSX.Elemen
               both. The choice is kept on this PC after a restart.
             </p>
           </Card>
-        </div>
-        <div className="adm-col">
-          <Matrix />
-          <Audit />
         </div>
       </div>
     </div>
