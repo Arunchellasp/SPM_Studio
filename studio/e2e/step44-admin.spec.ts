@@ -32,7 +32,7 @@ test('UI-44.1 log out and in from the header: nobody = Viewer (Stop only); a wro
 }) => {
   await page.goto('/')
   await expect(page.getByTestId('runtime-link')).toHaveText('Online · 1.00 ms')
-  await expect(user(page)).toHaveText('A. Engineer Engineer') // the simulator starts logged in
+  await expect(user(page)).toHaveAttribute('title', 'A. Engineer · Engineer — click to log out') // the simulator starts logged in
   await user(page).click()
   await expect(user(page)).toHaveText('Log in')
   const cmd = (n: string) => page.locator('.header-commands button', { hasText: n })
@@ -47,7 +47,7 @@ test('UI-44.1 log out and in from the header: nobody = Viewer (Stop only); a wro
   await expect(dlg).toContainText('Wrong name or password')
   await dlg.getByLabel('Password').fill(SIM_PASSWORDS['O. Operator']!)
   await dlg.getByLabel('Password').press('Enter')
-  await expect(user(page)).toHaveText('O. Operator Operator')
+  await expect(user(page)).toHaveAttribute('title', 'O. Operator · Operator — click to log out')
   await expect(cmd('Reset')).toBeEnabled() // STOPPED: Reset is next, and an Operator may
   await expect(page.getByRole('radiogroup', { name: 'Machine mode' }).getByRole('radio', { name: 'Manual' })).toBeDisabled()
 })
@@ -113,7 +113,7 @@ test('UI-44.3 the Admin manages users; a new user logs in with their role; the a
   await expect(m.locator('tbody tr', { hasText: 'Approve recipes' }).locator('td')).toHaveText(['Approve recipes', '', '', '', '', '✓'])
   // the new user logs in with the new role
   await login(page, 'C. Night', 'night-shift-1')
-  await expect(user(page)).toHaveText('C. Night Technician')
+  await expect(user(page)).toHaveAttribute('title', 'C. Night · Technician — click to log out')
   await rail(page, 'Admin').click()
   const audit = page.getByRole('table', { name: 'Audit trail' })
   await expect(audit.locator('tbody tr').first()).toContainText('C. Night')

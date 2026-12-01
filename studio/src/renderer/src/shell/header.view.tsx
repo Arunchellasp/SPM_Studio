@@ -88,7 +88,7 @@ export function Header(): React.JSX.Element {
 }
 
 /**
- * Step 44 · N10: who is logged in — the name and role; click: log out. Nobody logged in: 'Log in' (a Viewer, who may
+ * Step 44 · N10: who is logged in — the name as in the design's header (the role in the tooltip and on N10); click: log out. Nobody logged in: 'Log in' (a Viewer, who may
  * still Stop the machine). The session is main's; this only shows it.
  */
 function UserButton(): React.JSX.Element {
@@ -111,9 +111,10 @@ function UserButton(): React.JSX.Element {
       className="header-login"
       data-testid="header-user"
       title={`${user.name} · ${user.role} — click to log out`}
+      aria-label={`${user.name} (${user.role}) — log out`}
       onClick={() => void logout().then(() => toast(`${user.name} logged out`, 'info'))}
     >
-      {user.name} <span className="header-role">{user.role}</span>
+      {user.name}
     </button>
   )
 }

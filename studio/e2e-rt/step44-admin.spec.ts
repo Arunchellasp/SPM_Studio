@@ -56,7 +56,7 @@ test.afterAll(async () => {
 test('UI-44.4 an Operator cannot write tags: main refuses, spm_rt never sees it; an Engineer’s write is spm_rt-audited under the session’s name', async () => {
   ;({ app, page, data } = await launchStudio(PORT, { as: 'O. Operator' }))
   await expect(page.getByTestId('runtime-link')).toHaveText('Online · 1.00 ms', { timeout: 10_000 })
-  await expect(page.getByTestId('header-user')).toHaveText('O. Operator Operator')
+  await expect(page.getByTestId('header-user')).toHaveAttribute('title', 'O. Operator · Operator — click to log out')
   await openProject(app, page, dir)
   await page.locator('.rail-item', { hasText: 'I/O' }).click()
   await expect(page.getByRole('button', { name: 'Simulate DI_S1_PartPresent' })).toBeDisabled()
@@ -115,7 +115,7 @@ test('UI-44.5 the first start: create the first Admin (no default password), arg
   await expect(dlg).toContainText('The two passwords differ')
   await dlg.getByLabel('Password again').fill('first-admin-test')
   await dlg.getByRole('button', { name: 'Create and log in' }).click()
-  await expect(page.getByTestId('header-user')).toHaveText('B. Lead Admin')
+  await expect(page.getByTestId('header-user')).toHaveAttribute('title', 'B. Lead · Admin — click to log out')
   const text = readFileSync(join(data, 'users.json'), 'utf8')
   expect(text).toMatch(/"hash": "\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
   expect(text).not.toContain('first-admin-test')
