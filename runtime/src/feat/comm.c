@@ -1002,7 +1002,7 @@ static int on_data(struct mg_connection *conn, int bits, char *data, size_t len,
             RtProg p;
             char code[8];
             Err e = {""};
-            if (prog_verify(m.rt, &p, code, &e) || prog_build(m.rt, c->c.db, &m.cmd.prog, code, &e)) {
+            if (prog_verify(m.rt, &p, code, &e) || prog_build(m.rt, c->c.db, &g_funcs, &m.cmd.prog, code, &e)) {
                 c->c.log("download refused: %s %s", code, e.msg);
                 answer(c, conn, m.cmd.id, code, e.msg);
                 break;

@@ -74,7 +74,7 @@ static Prog *prog_of(const char *steps, char code[8], Err *e)
     cJSON *rt = cJSON_Parse(text);
     TEST_ASSERT_NOT_NULL_MESSAGE(rt, text);
     Prog *p = NULL;
-    prog_build(rt, &R.db, &p, code, e);
+    prog_build(rt, &R.db, &g_funcs, &p, code, e);
     cJSON_Delete(rt);
     free(text);
     return p;
@@ -147,7 +147,7 @@ static void test_U37_2_step_table_from_the_demo_and_what_it_refuses(void)
     /* built for other tags */
     cJSON *rt = cJSON_Parse("{\"schema\":\"spm.rt/1\",\"crc\":\"0\",\"tags_crc\":\"12345678\",\"flows\":[]}");
     char code[8];
-    TEST_ASSERT_EQUAL_INT(1, prog_build(rt, &R.db, &p, code, &e));
+    TEST_ASSERT_EQUAL_INT(1, prog_build(rt, &R.db, &g_funcs, &p, code, &e));
     TEST_ASSERT_EQUAL_STRING("TAGS", code);
     TEST_ASSERT_NOT_NULL(strstr(e.msg, "built for tags 12345678, the runtime has D45C7CCE"));
     cJSON_Delete(rt);

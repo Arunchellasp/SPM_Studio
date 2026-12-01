@@ -11,8 +11,9 @@ export function useFlowIssues(): { issues: FlowIssue[]; perNode: Map<string, Flo
   const nodes = useSequence((s) => s.nodes)
   const edges = useSequence((s) => s.edges)
   const tags = useProject((s) => s.project?.tags.tags)
+  const functions = useProject((s) => s.project?.functions) // step 45
   return useMemo(() => {
-    const issues = checkFlow(nodes, edges, tags)
+    const issues = checkFlow(nodes, edges, tags, functions ?? (tags ? [] : undefined))
     return { issues, perNode: byNode(issues), tagsChecked: !!tags }
-  }, [nodes, edges, tags])
+  }, [nodes, edges, tags, functions])
 }

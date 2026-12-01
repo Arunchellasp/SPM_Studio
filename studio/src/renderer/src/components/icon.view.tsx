@@ -2,6 +2,7 @@ import type { SVGProps } from 'react'
 import {
   Activity,
   ArrowLeftRight,
+  Braces,
   ChartColumn,
   ChevronDown,
   ChevronRight,
@@ -101,7 +102,8 @@ export const ICONS = {
   decision: Split,
   // step 28: auto-layout ('tidy up')
   layout: Network,
-  download: Download // step 34: program → runtime
+  download: Download, // step 34: program → runtime
+  function: Braces // step 45: a function from a C plugin
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof ICONS

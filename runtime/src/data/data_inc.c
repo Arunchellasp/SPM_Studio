@@ -29,7 +29,7 @@ static int str_in(const cJSON *o, const char *key, char *out, size_t cap, const 
     return 0;
 }
 
-static const char *CFG_KEYS[] = {"schema", "card", "cycle_us", "spin_us", "cpu", "tags", "program", "log", "ws_port", "stats_s", "sim", "production", NULL};
+static const char *CFG_KEYS[] = {"schema", "card", "cycle_us", "spin_us", "cpu", "tags", "program", "log", "ws_port", "stats_s", "sim", "production", "functions", NULL};
 static const char *PROD_KEYS[] = {"enabled", "db", "part_flow", "ng_tag", "record", "ideal_cycle_ms", "shifts", NULL};
 
 int cfg_load(const char *path, RtConfig *cfg, Err *e)
@@ -46,6 +46,7 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
     cfg->prod_on = 1;
     char pdb[SPM_PATH_MAX] = "data/production.db";
     char tags[SPM_PATH_MAX] = "tags.json", prog[SPM_PATH_MAX] = "program.rt.json", log[SPM_PATH_MAX] = "logs/spm_rt.log";
+    char funcs[SPM_PATH_MAX] = "functions"; /* step 45 */
 
     Arena a;
     if (arena_init(&a, 1u << 20)) return err_set(e, 1, "out of memory");
@@ -84,6 +85,7 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
     if (!rc) rc = str_in(root, "tags", tags, sizeof tags, path, e);
     if (!rc) rc = str_in(root, "program", prog, sizeof prog, path, e);
     if (!rc) rc = str_in(root, "log", log, sizeof log, path, e);
+    if (!rc) rc = str_in(root, "functions", funcs, sizeof funcs, path, e);
     if (!rc) {
         const cJSON *sim = cJSON_GetObjectItemCaseSensitive(root, "sim");
         if (sim && !cJSON_IsObject(sim)) rc = err_set(e, 1, "%s: \"sim\" must be an object", path);
@@ -91,8 +93,23 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
         if (!rc && sim) rc = num_in(sim, "cylinder_ms", 0, 60000, &d, path, e);
         if (!rc) cfg->sim_cyl_ms = (uint32_t)d; /* d is the default when the key is missing */
         for (const cJSON *it = sim ? sim->child : NULL; !rc && it; it = it->next)
-            if (!str_eq(it->string, "cylinder_ms") && !str_eq(it->string, "demo_alarms"))
+            if (!str_eq(it->string, "cylinder_ms") && !str_eq(it->string, "demo_alarms") && !str_eq(it->string, "heaters"))
                 rc = err_set(e, 1, "%s: unknown setting \"sim.%s\"", path, it->string);
+        /* step 45: "heaters": [{ "out": DO, "temp": AI, "ambient": 25, "max": 230, "tau_ms": 1500 }] — the tags are checked by the SimCard */
+        const cJSON *hs = sim ? cJSON_GetObjectItemCaseSensitive(sim, "heaters") : NULL;
+        if (!rc && hs && (!cJSON_IsArray(hs) || cJSON_GetArraySize(hs) > 4)) rc = err_set(e, 1, "%s: \"sim.heaters\" must be a list of up to 4 heaters", path);
+        for (const cJSON *it = hs ? hs->child : NULL; !rc && it; it = it->next) {
+            struct SimHeater *h = &cfg->sim_heat[cfg->sim_n_heat];
+            double amb = 25, mx = 230, tau = 1500;
+            rc = str_in(it, "out", h->out, sizeof h->out, path, e);
+            if (!rc) rc = str_in(it, "temp", h->temp, sizeof h->temp, path, e);
+            if (!rc && (!h->out[0] || !h->temp[0])) rc = err_set(e, 1, "%s: each of \"sim.heaters\" names its \"out\" (a DO) and \"temp\" (an AI)", path);
+            if (!rc) rc = num_in(it, "ambient", -50, 1000, &amb, path, e);
+            if (!rc) rc = num_in(it, "max", -50, 2000, &mx, path, e);
+            if (!rc) rc = num_in(it, "tau_ms", 10, 600000, &tau, path, e);
+            h->ambient = (float)amb, h->max = (float)mx, h->tau_ms = (float)tau;
+            if (!rc) cfg->sim_n_heat++;
+        }
         const cJSON *demo = sim ? cJSON_GetObjectItemCaseSensitive(sim, "demo_alarms") : NULL;
         if (!rc && demo && !cJSON_IsBool(demo)) rc = err_set(e, 1, "%s: \"sim.demo_alarms\" must be true or false", path);
         if (!rc) cfg->sim_demo_alarms = (uint8_t)cJSON_IsTrue(demo);
@@ -141,6 +158,7 @@ int cfg_load(const char *path, RtConfig *cfg, Err *e)
         os_join(cfg->dir, prog, cfg->program_path, sizeof cfg->program_path);
         os_join(cfg->dir, log, cfg->log_path, sizeof cfg->log_path);
         os_join(cfg->dir, pdb, cfg->prod_db, sizeof cfg->prod_db);
+        os_join(cfg->dir, funcs, cfg->functions_dir, sizeof cfg->functions_dir);
     }
     cJSON_Delete(root);
     arena_free(&a);

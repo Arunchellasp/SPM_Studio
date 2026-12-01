@@ -80,7 +80,7 @@ export function toProgram(flows: FlowDoc[]): ProgramFile {
   }
 }
 
-const KINDS = new Set<string>(['start', 'end', ...STEP_DEFS.map((d) => d.type)])
+const KINDS = new Set<string>(['start', 'end', 'call', ...STEP_DEFS.map((d) => d.type)]) // step 45: call
 
 /**
  * program.json → the drawing. The schema was checked by main; this adds what the schema cannot say

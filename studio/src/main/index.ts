@@ -279,7 +279,7 @@ function registerIpc(): void {
     const open = await openProject(projectDir)
     if (!open.ok) return { ok: false, stage: 'project', errors: open.errors }
     if (!open.project.program) return { ok: false, stage: 'project', errors: ['no program.json yet — save the flows first'] }
-    const c = compile(open.project.program, open.project.tags)
+    const c = compile(open.project.program, open.project.tags, open.project.functions ?? []) // step 45: the plugins' functions
     if (!c.ok) return { ok: false, stage: 'compile', errors: c.errors.map(compileLine) }
     const w = await saveRt(projectDir, c.text)
     if (!w.ok) return { ok: false, stage: 'project', errors: w.errors }

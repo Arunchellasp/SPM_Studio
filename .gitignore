@@ -20,3 +20,7 @@ studio/scratch/
 runtime/build-*/
 projects/*/logs/
 projects/*/data/
+
+# step 45: plugins are built on each PC (functions/build.cmd), never committed
+projects/*/functions/*.dll
+projects/*/functions/*.so

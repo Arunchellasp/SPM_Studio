@@ -76,7 +76,7 @@ jobs:
           cache: npm
           cache-dependency-path: studio/package-lock.json
       - run: cmake -S runtime -B runtime/build
-      - run: cmake --build runtime/build --config Release --target spm_rt
+      - run: cmake --build runtime/build --config Release --target spm_rt seal old_api # step 45: the plugins e2e-rt loads
       - run: npm ci
         working-directory: studio
       - name: test:rt (Windows)

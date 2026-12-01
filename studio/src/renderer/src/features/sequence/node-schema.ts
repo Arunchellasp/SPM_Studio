@@ -6,6 +6,7 @@
 import type { Tag } from '@shared/ipc'
 import type { StepKind, StepParams } from './flow'
 import { compileExpr } from '@shared/expr'
+import { acceptText, parseSig, tagFits, type ArgDef, type FunctionDef } from '@shared/functions'
 import { parseCondition } from './flow-expr'
 
 export type FieldKind = 'tag' | 'number' | 'bool' | 'expr'
@@ -46,7 +47,29 @@ export const FIELDS: { [K in StepKind]: FieldDef[] } = {
     { key: 'value', label: 'Set to', kind: 'bool' }
   ],
   delay: [{ key: 'ms', label: 'Time', kind: 'number', unit: 'ms', min: 1, max: 3600000, hint: '1 ms … 1 h' }],
-  if: [{ key: 'expr', label: 'Condition', kind: 'expr', hint: 'tags and numbers with = <> < <= > >=, + − * /, AND OR NOT, ( )' }]
+  if: [{ key: 'expr', label: 'Condition', kind: 'expr', hint: 'tags and numbers with = <> < <= > >=, + − * /, AND OR NOT, ( )' }],
+  call: [] // step 45: the fields come from the function's signature (callArgs)
+}
+
+/** step 45: the arguments of a Call, from the function's signature (empty when it cannot be read) */
+export function callArgs(def: FunctionDef | undefined): ArgDef[] {
+  const s = def ? parseSig(def.sig) : null
+  return s?.ok ? s.args : []
+}
+/** the tags an argument offers, sorted by name */
+export const tagsForArg = (a: ArgDef, tags: Tag[]): Tag[] => tags.filter((t) => tagFits(t, a)).sort((x, y) => (x.name < y.name ? -1 : 1))
+/** an argument typed / chosen in the panel → the value (a tag name or a number), or why not — the compiler's words */
+export function parseCallArg(a: ArgDef, raw: string, tags: Tag[]): { ok: true; value: string | number } | { ok: false; error: string } {
+  const text = raw.trim()
+  if (!text) return { ok: true, value: '' } // open: dashed until filled
+  if (/^-?\d+(\.\d+)?$/.test(text))
+    return a.accept.includes('K')
+      ? { ok: true, value: Number(text) }
+      : { ok: false, error: `${a.name} takes ${acceptText(a.accept)}, not a number` }
+  const t = tags.find((x) => x.name === text)
+  if (!t) return { ok: false, error: `no tag ${text} in the project` }
+  if (!tagFits(t, a)) return { ok: false, error: `${t.name} is a ${t.kind} — ${a.name} takes ${acceptText(a.accept)}` }
+  return { ok: true, value: text }
 }
 
 /** the tags a field offers, sorted by name; Move › Point: only points that use the chosen axis */

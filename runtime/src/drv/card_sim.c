@@ -18,10 +18,20 @@ typedef struct SimCyl {
     uint32_t t_us;         /* time since the valve changed */
 } SimCyl;
 
+/* step 45: a heater — the AI (engineering units) follows the DO: first order towards max when on, ambient when off */
+typedef struct SimHeat {
+    int out, temp;      /* image indices */
+    float k, o;         /* the AI's scaling: eng = raw · k + o */
+    float ambient, max, tau_us, eng;
+} SimHeat;
+
 typedef struct SimCard {
     uint32_t cyl_us;
     SimCyl cyl[SIM_CYL_MAX];
     int n_cyl;
+    SimHeat heat[4];
+    int n_heat;
+    RtConfig cfg; /* the heaters' names until bind */
 } SimCard;
 
 static SimCard g_sim; /* one SimCard per process */
@@ -31,6 +41,7 @@ static int sim_open(Card *c, const RtConfig *cfg, Err *e)
     (void)e;
     memset(&g_sim, 0, sizeof g_sim);
     g_sim.cyl_us = cfg->sim_cyl_ms * 1000u;
+    g_sim.cfg = *cfg;
     c->impl = &g_sim;
     return 0;
 }
@@ -82,13 +93,34 @@ static int sim_bind(Card *c, const TagDB *db, Err *e)
         if (y->closed >= 0) c->di[y->closed] = y->cmd;
         s->n_cyl++;
     }
+    s->n_heat = 0;
+    for (int i = 0; i < s->cfg.sim_n_heat; i++) { /* step 45: config.json sim.heaters */
+        const struct SimHeater *h = &s->cfg.sim_heat[i];
+        int o = tagdb_find(db, h->out), t = tagdb_find(db, h->temp);
+        if (o < 0 || db->t[o].kind != K_DO || db->t[o].io < 0)
+            return err_set(e, 4, "SimCard: heater \"%s\": \"out\" must be a DO with an address", h->out);
+        if (t < 0 || db->t[t].kind != K_AI || db->t[t].io < 0 || db->t[t].k == 0.0f)
+            return err_set(e, 4, "SimCard: heater \"%s\": \"temp\" %s must be an AI with an address", h->out, h->temp);
+        SimHeat *x = &s->heat[s->n_heat++];
+        x->out = db->t[o].io;
+        x->temp = db->t[t].io;
+        x->k = db->t[t].k;
+        x->o = db->t[t].o;
+        x->ambient = h->ambient;
+        x->max = h->max;
+        x->tau_us = h->tau_ms * 1000.0f;
+        x->eng = h->ambient; /* cold at start-up */
+        c->ai[x->temp] = (x->eng - x->o) / x->k;
+    }
     return 0;
 }
 
 /* the machine model: after cyl_us the sensors show the new end position; between them both are off */
+static void sim_heaters(Card *c, uint32_t dt_us);
 static void sim_read_inputs(Card *c, uint32_t dt_us)
 {
     SimCard *s = (SimCard *)c->impl;
+    sim_heaters(c, dt_us);
     for (int i = 0; i < s->n_cyl; i++) {
         SimCyl *y = &s->cyl[i];
         uint8_t v = c->dout[y->out] ? 1 : 0;
@@ -105,6 +137,17 @@ static void sim_read_inputs(Card *c, uint32_t dt_us)
                 if (y->closed >= 0) c->di[y->closed] = v;
             }
         }
+    }
+}
+
+static void sim_heaters(Card *c, uint32_t dt_us)
+{
+    SimCard *s = (SimCard *)c->impl;
+    for (int i = 0; i < s->n_heat; i++) {
+        SimHeat *x = &s->heat[i];
+        float goal = c->dout[x->out] ? x->max : x->ambient;
+        x->eng += (goal - x->eng) * (float)dt_us / (x->tau_us + (float)dt_us);
+        c->ai[x->temp] = (x->eng - x->o) / x->k;
     }
 }
 

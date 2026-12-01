@@ -11,9 +11,10 @@ import type { Tag } from '@shared/ipc'
 import { compileExpr } from '@shared/expr'
 import { parseCondition } from './flow-expr'
 import { outlets, type FlowNode, type StepKind, type StepParams } from './flow'
-import { FIELDS, tagsFor } from './node-schema'
+import { callArgs, FIELDS, parseCallArg, tagsFor } from './node-schema'
+import type { FunctionDef } from '@shared/functions'
 
-export type RuleId = 'no-start' | 'two-starts' | 'no-end' | 'open-link' | 'unreachable' | 'unknown-tag' | 'bad-condition'
+export type RuleId = 'no-start' | 'two-starts' | 'no-end' | 'open-link' | 'unreachable' | 'unknown-tag' | 'bad-condition' | 'bad-call'
 
 /** one problem; node = where the badge goes (null = the whole flow: status line and Build output only) */
 export interface FlowIssue {
@@ -22,7 +23,7 @@ export interface FlowIssue {
   message: string
 }
 
-type Rule = (nodes: FlowNode[], edges: Edge[], tags: Tag[] | undefined) => FlowIssue[]
+type Rule = (nodes: FlowNode[], edges: Edge[], tags: Tag[] | undefined, functions?: FunctionDef[]) => FlowIssue[]
 
 const starts = (nodes: FlowNode[]): FlowNode[] => nodes.filter((n) => n.type === 'start')
 
@@ -105,11 +106,42 @@ export const ruleConditions: Rule = (nodes, _edges, tags) =>
     return typed.ok ? [] : [{ rule: 'bad-condition' as const, node: n.id, message: `condition: ${typed.error}` }]
   })
 
-export const RULES: Rule[] = [ruleStart, ruleEnd, ruleOpenLinks, ruleReachable, ruleTags, ruleConditions]
+/**
+ * step 45: a Call names a function of the project (functions/functions.json) and its arguments fit the signature;
+ * an argument not set yet is 'open' (dashed, not listed). Without an open project nothing is checked.
+ */
+export const ruleCalls: Rule = (nodes, _edges, tags, functions) => {
+  if (!tags || !functions) return []
+  return nodes.flatMap((n) => {
+    if (n.type !== 'call') return []
+    const p = n.data.p as StepParams['call']
+    if (!p.func) return []
+    const def = functions.find((d) => d.name === p.func)
+    if (!def)
+      return [
+        {
+          rule: 'bad-call' as const,
+          node: n.id,
+          message: `no function ${p.func} in functions/functions.json${functions.length ? '' : ' (no plugins built)'}`
+        }
+      ]
+    const args = callArgs(def)
+    const out: FlowIssue[] = []
+    if (p.args.length > args.length)
+      out.push({ rule: 'bad-call', node: n.id, message: `${p.func} takes ${args.length} arguments (${def.sig}), not ${p.args.length}` })
+    args.forEach((a, i) => {
+      const r = parseCallArg(a, String(p.args[i] ?? ''), tags)
+      if (!r.ok) out.push({ rule: 'bad-call', node: n.id, message: `${p.func} argument ${a.name}: ${r.error}` })
+    })
+    return out
+  })
+}
 
-/** all problems of a flow, in rule order; tags = the open project's (undefined: tags are not checked) */
-export function checkFlow(nodes: FlowNode[], edges: Edge[], tags?: Tag[]): FlowIssue[] {
-  return RULES.flatMap((r) => r(nodes, edges, tags))
+export const RULES: Rule[] = [ruleStart, ruleEnd, ruleOpenLinks, ruleReachable, ruleTags, ruleConditions, ruleCalls]
+
+/** all problems of a flow, in rule order; tags = the open project's (undefined: tags are not checked); functions: step 45 */
+export function checkFlow(nodes: FlowNode[], edges: Edge[], tags?: Tag[], functions?: FunctionDef[]): FlowIssue[] {
+  return RULES.flatMap((r) => r(nodes, edges, tags, functions))
 }
 
 /** problems per node, for the badges */

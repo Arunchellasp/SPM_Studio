@@ -10,7 +10,7 @@
  *   4 Order steps        walk from START, depth first, yes before no: i = 0, 1, 2 …
  *   5 Resolve params     tag names → ids, kind check per op (the same rules as the property panel, step 25)
  *   6 Expressions        conditions → type check → RPN (src/shared/expr.ts, jsep — step 30)
- *   7 Functions          with the CALL node
+ *   7 Functions          step 45: a Call names a function of functions/functions.json; every argument against its signature
  *   8 Emit               program.rt.json + CRC-32 of the flows and of tags.json
  *
  * The compiler is the gate: anything open or wrong is an error with flow name and node id, and nothing is made.
@@ -20,6 +20,7 @@ import type { ProgramFile, ProgramFlow, ProgramNode, Tag, TagFile } from './ipc'
 import type { RtFile, Flow as RtFlow, Step } from './generated/rt'
 import { compileExpr } from './expr'
 import { formatTagFile } from './tags-file'
+import { argToken, parseSig, type ArgValue, type FunctionDef } from './functions'
 
 export interface CompileError {
   flow: string
@@ -80,7 +81,14 @@ function int(v: unknown, min: number, max: number, what: string): number | strin
     : `${what} must be a whole number ${min} … ${max} (is ${JSON.stringify(v ?? null)})`
 }
 
-function compileFlow(f: ProgramFlow, flowId: number, ids: Map<string, number>, tags: Tag[], errors: CompileError[]): RtFlow {
+function compileFlow(
+  f: ProgramFlow,
+  flowId: number,
+  ids: Map<string, number>,
+  tags: Tag[],
+  errors: CompileError[],
+  functions: FunctionDef[]
+): RtFlow {
   const err = (node: string | null, message: string): void => void errors.push({ flow: f.name, node, message })
   const byId = new Map(f.nodes.map((n) => [n.id, n]))
 
@@ -186,6 +194,32 @@ function compileFlow(f: ProgramFlow, flowId: number, ids: Map<string, number>, t
         }
         return { ...base, op: 'IF', rpn, yes: next(n, 'yes'), no: next(n, 'no') }
       }
+      case 'call': {
+        // ---- 7 · a function from a plugin: the name in functions.json, the arguments against its signature
+        const func = typeof p.func === 'string' ? p.func : ''
+        const args = Array.isArray(p.args) ? (p.args as ArgValue[]) : []
+        const def = functions.find((d) => d.name === func)
+        const tokens: string[] = []
+        if (!func) err(n.id, 'the function is not chosen')
+        else if (!def)
+          err(
+            n.id,
+            `no function ${func} — functions/functions.json has ${functions.length ? functions.map((d) => d.name).join(', ') : 'none (build the plugins)'}`
+          )
+        else {
+          const sig = parseSig(def.sig)
+          if (!sig.ok) err(n.id, `${func}: ${sig.error}`)
+          else {
+            if (args.length > sig.args.length) err(n.id, `${func} takes ${sig.args.length} arguments (${def.sig}), not ${args.length}`)
+            sig.args.forEach((a, k) => {
+              const t = argToken(args[k], a, func, ids, tags)
+              if (t.ok) tokens.push(t.token)
+              else err(n.id, t.error)
+            })
+          }
+        }
+        return { ...base, op: 'CALL', func: func || '?', args: tokens as Extract<Step, { op: 'CALL' }>['args'], next: next(n) } // ≤ 8: the signature's limit
+      }
       default:
         err(n.id, `node type ${n.type} cannot be compiled yet`)
         return { ...base, op: 'END' }
@@ -195,7 +229,7 @@ function compileFlow(f: ProgramFlow, flowId: number, ids: Map<string, number>, t
 }
 
 /** program.json + tags.json → program.rt.json (text exactly as written to disk) or every error found */
-export function compile(program: ProgramFile, tagFile: TagFile): CompileResult {
+export function compile(program: ProgramFile, tagFile: TagFile, functions: FunctionDef[] = []): CompileResult {
   const tags = tagFile.tags
   const ids = new Map(tags.map((t, i) => [t.name, i]))
   const errors: CompileError[] = []
@@ -204,7 +238,7 @@ export function compile(program: ProgramFile, tagFile: TagFile): CompileResult {
     if (names.has(f.name)) errors.push({ flow: f.name, node: null, message: 'two flows have this name' })
     names.add(f.name)
   }
-  const flows = program.flows.map((f, i) => compileFlow(f, i, ids, tags, errors))
+  const flows = program.flows.map((f, i) => compileFlow(f, i, ids, tags, errors, functions))
   if (errors.length) return { ok: false, errors }
   const body: RtFile = { schema: 'spm.rt/1', crc: '00000000', tags_crc: crc32(formatTagFile(tagFile)), flows }
   // the CRC covers the flows exactly as written (the file with crc = 00000000)

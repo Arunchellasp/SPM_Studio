@@ -6,7 +6,9 @@ import { useProject } from '../../stores/project.store'
 import { useSequence } from '../../stores/sequence.store'
 import { useUi } from '../../stores/ui.store'
 import { stepDef, summary, type FlowNode, type StepKind, type StepParams } from './flow'
-import { afterChange, FIELDS, parseField, tagsFor, type FieldDef } from './node-schema'
+import { afterChange, callArgs, FIELDS, parseCallArg, parseField, tagsFor, tagsForArg, type FieldDef } from './node-schema'
+import { acceptText, callSummary } from '@shared/functions'
+import { Select } from '../../components/select.view'
 import { TagPicker } from './tag-picker.view'
 
 /** text / number field: draft while typing, taken on Enter or leaving the field; a bad value shows why and is not taken */
@@ -61,7 +63,60 @@ export function PropertyPanel(): React.JSX.Element {
   if (node.type === 'start' || node.type === 'end')
     return <p className="seq-later">{node.type === 'start' ? 'Start: the flow begins here.' : 'End: the flow is finished here.'} Nothing to set.</p>
   // key: a fresh form (fresh drafts) for every node
+  if (node.type === 'call') return <CallForm key={node.id} node={node} />
   return <StepForm key={node.id} node={node} />
+}
+
+/**
+ * Step 45 · a Call's form: the function (from functions/functions.json) and one field per argument of its signature —
+ * a tag of the kinds it takes, or a number where it takes K. The same checks as the compiler and spm_rt.
+ */
+function CallForm({ node }: { node: FlowNode }): React.JSX.Element {
+  const p = node.data.p as StepParams['call']
+  const tags = useProject((s) => s.project?.tags.tags)
+  const functions = useProject((s) => s.project?.functions) ?? []
+  const updateNode = useSequence((s) => s.updateNode)
+  const def = functions.find((f) => f.name === p.func)
+  const args = callArgs(def)
+  const setArg = (i: number, raw: string): string => {
+    const a = args[i]!
+    const r = parseCallArg(a, raw, tags ?? [])
+    if (!r.ok) return r.error
+    const next = args.map((_, k) => (k === i ? r.value : (p.args[k] ?? '')))
+    updateNode(node.id, { p: { ...p, args: next } })
+    return ''
+  }
+  return (
+    <div className="seq-form" aria-label={`Properties of ${node.data.name || p.func || 'Function'}`}>
+      <p className="seq-form-kind">
+        Function · CALL · done when the function says done{def ? ` · ${def.file}` : ''}
+      </p>
+      <p className="seq-form-sum" data-testid="prop-summary">
+        {callSummary(p.func, p.args, def)}
+      </p>
+      {def?.doc && <p className="seq-later">{def.doc}</p>}
+      <Select
+        label="Function"
+        options={[...(def || !p.func ? [] : [{ value: p.func, label: `${p.func} (not in functions.json)` }]), ...functions.map((f) => ({ value: f.name, label: f.name }))]}
+        value={p.func}
+        onChange={(e) => {
+          const f = functions.find((x) => x.name === e.target.value)
+          if (f) updateNode(node.id, { p: { func: f.name, args: callArgs(f).map(() => '') } })
+        }}
+      />
+      {args.map((a, i) => {
+        const value = String(p.args[i] ?? '')
+        const label = `${a.name} (${acceptText(a.accept)})`
+        const tagKinds = a.accept.filter((k) => k !== 'K')
+        return tags && tagKinds.length ? (
+          <TagPicker key={`${a.name}-${value}`} label={label} value={value} options={tagsForArg(a, tags)} offers={`tags (${tagKinds.join(', ')})${a.accept.includes('K') ? ' — or type a number' : ''}`} commit={(t) => setArg(i, t)} />
+        ) : (
+          <DraftField key={`${a.name}-${value}`} label={label} value={value} hint={a.accept.includes('K') ? 'a number' : 'needs an open project'} numeric commit={(t) => setArg(i, t)} />
+        )
+      })}
+      <DraftField key={`comment-${node.data.comment ?? ''}`} label="Comment" value={node.data.comment ?? ''} commit={(t) => (updateNode(node.id, { comment: t.trim() || undefined }), '')} />
+    </div>
+  )
 }
 
 function StepForm({ node }: { node: FlowNode }): React.JSX.Element {

@@ -227,6 +227,7 @@ typedef struct FlowInst {
     uint64_t t_step; /* µs when the step began */
     uint32_t cycles; /* END reached since the last Reset / Download */
     uint64_t t_cycle; /* step 43: µs when this cycle passed Start — END − this = the part's cycle time */
+    uint8_t fmem[SPM_MEM]; /* step 45: a CALL's memory between its calls (zero when the step begins) */
 } FlowInst;
 
 typedef struct AxisRt {
@@ -265,6 +266,21 @@ void machine_flows(Machine *m, uint64_t now_us);      /* RT step 3: one tick of 
 void machine_start_program(Machine *m, Prog *p, uint64_t now_us); /* at start-up, before the RT thread: program.rt.json */
 /* step 37: program.rt.json at start-up — 0 = loaded, 1 = no file (no program), else 7 and the reason */
 int prog_load_file(const char *path, const TagDB *db, Prog **out, Err *e);
+
+/* ---------------------------------------------------------------- step 45: function plugins (plugin.c, machine.c) */
+extern FuncTab g_funcs; /* filled once at start-up, before the RT thread; read-only after */
+/* every plugin in dir → g_funcs; 0 = ok (no folder = no plugins), else 8 and the reason in e */
+int plugins_load(const char *dir, void (*log)(const char *fmt, ...), Err *e);
+char *plugins_json(void); /* functions.json for the studio; malloc'd (cJSON) */
+/* what spm_api.h's SpmHost offers during a call (machine.c: the machine and the cycle of the call) */
+double host_get_f(uint16_t tag);
+int host_get_b(uint16_t tag);
+double host_arg(const SpmArg *a);
+void host_set_f(uint16_t tag, double v);
+void host_set_b(uint16_t tag, int v);
+uint64_t host_now_ms(void);
+void host_alarm(uint16_t tag);
+const char *host_tag_name(uint16_t tag);
 void machine_cmd(Machine *m, const Cmd *c, uint64_t now_us, TagDB *db, Card *card); /* RT: one command → events + answer */
 void machine_tick(Machine *m, uint64_t now_us);                                    /* RT: acting states, demo timers */
 /* step 39 · N05 Motion (motion.c) */

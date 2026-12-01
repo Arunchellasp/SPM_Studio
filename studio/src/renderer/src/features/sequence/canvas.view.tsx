@@ -17,7 +17,8 @@ import { DecisionNode } from './decision-node.view'
 import { connectProblem, GRID, STEP_DEFS, TERMINAL_DEFS, type FlowNode, type StepKind, type Terminal } from './flow'
 import { useFlowIssues } from './flow-issues'
 import { IssuesContext } from './issue-badge.view'
-import { DND_TYPE } from './palette.view'
+import { CALL_PREFIX, DND_TYPE } from './palette.view'
+import { useProject } from '../../stores/project.store'
 import { StepNode } from './step-node.view'
 import { TerminalNode } from './terminal-node.view'
 import './canvas.css'
@@ -29,6 +30,7 @@ const NODE_TYPES = {
   wait_di: StepNode,
   set_do: StepNode,
   delay: StepNode,
+  call: StepNode, // step 45
   if: DecisionNode
 }
 const STEP_TYPES = new Set<string>([...TERMINAL_DEFS, ...STEP_DEFS].map((d) => d.type))
@@ -55,6 +57,7 @@ export function SequenceCanvas(): React.JSX.Element {
 function Canvas(): React.JSX.Element {
   const flow = useReactFlow()
   const addStep = useSequence((s) => s.addStep)
+  const functions = useProject((s) => s.project?.functions) // step 45: drops from the palette's Functions
   const nodes = useSequence((s) => s.nodes)
   const edges = useSequence((s) => s.edges)
   const onNodesChange = useSequence((s) => s.onNodesChange)
@@ -88,10 +91,11 @@ function Canvas(): React.JSX.Element {
       }}
       onDrop={(e) => {
         const type = e.dataTransfer.getData(DND_TYPE)
-        if (!STEP_TYPES.has(type)) return
+        const fn = type.startsWith(CALL_PREFIX) ? functions?.find((f) => CALL_PREFIX + f.name === type) : undefined // step 45
+        if (!STEP_TYPES.has(type) && !fn) return
         e.preventDefault()
         const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
-        addStep(type as StepKind | Terminal, { x: p.x - GRID * 8, y: p.y - GRID * 2 })
+        addStep(fn ? 'call' : (type as StepKind | Terminal), { x: p.x - GRID * 8, y: p.y - GRID * 2 }, fn)
       }}
     >
       <IssuesContext.Provider value={perNode}>

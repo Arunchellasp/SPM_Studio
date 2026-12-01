@@ -6,6 +6,7 @@
 import { create } from 'zustand'
 import { addEdge, type Connection, type Edge, type EdgeChangeset, type NodeChangeset } from '@xyflow/react'
 import type { ProgramFile, Tag } from '@shared/ipc'
+import type { FunctionDef } from '@shared/functions'
 import { connectProblem, makeStep, newFlow, type FlowNode, type StepKind, type Terminal } from '../features/sequence/flow'
 import { defaultFlow, fromProgram, makeEdge, newFlowName, programText, stationsOf, type FlowDoc } from '../features/sequence/program'
 import { copySelection, pasteClip, type Clip } from '../features/sequence/flow-edit'
@@ -21,7 +22,8 @@ interface SequenceState {
   connect: (c: Connection) => boolean
   reset: () => void
   /** step 24: a node from the palette — at the drop point, or below the lowest node; returns its id */
-  addStep: (type: StepKind | Terminal, at?: { x: number; y: number }) => string
+  /** step 45: fn = the function of a Call (from the palette's Functions) */
+  addStep: (type: StepKind | Terminal, at?: { x: number; y: number }, fn?: FunctionDef) => string
   /** step 25: change parameters / name / comment of one node (the property panel) */
   updateNode: (id: string, patch: Partial<Pick<FlowNode['data'], 'p' | 'name' | 'comment'>>) => void
   /** step 26: Build output → select that node only (the property panel shows it) */
@@ -100,8 +102,8 @@ export const useSequence = create<SequenceState>((set, get) => ({
     get().record()
     set(newFlow())
   },
-  addStep: (type, at) => {
-    const n = makeStep(type, get().nodes, at)
+  addStep: (type, at, fn) => {
+    const n = makeStep(type, get().nodes, at, fn)
     get().record()
     // the new node is the selected one (property panel, step 25)
     set({ nodes: [...get().nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), { ...n, selected: true }] })

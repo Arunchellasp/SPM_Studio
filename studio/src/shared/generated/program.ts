@@ -43,7 +43,7 @@ export interface Node {
   /**
    * node type = op of the step table in lower case (Software implementation › 4a); more types join with their steps
    */
-  type: 'start' | 'end' | 'move_abs' | 'wait_di' | 'set_do' | 'delay' | 'if'
+  type: 'start' | 'end' | 'move_abs' | 'wait_di' | 'set_do' | 'delay' | 'if' | 'call'
   /**
    * [x, y] on the canvas, in canvas pixels
    *
@@ -52,7 +52,7 @@ export interface Node {
    */
   pos: [number, number]
   /**
-   * parameters of the type (e.g. wait_di: tag, value, timeout_ms, alarm) — checked by the editor and the compiler
+   * parameters of the type (e.g. wait_di: tag, value, timeout_ms, alarm; step 45 call: func, args = tag names or numbers in the function's order) — checked by the editor and the compiler
    */
   p?: {
     [k: string]: unknown

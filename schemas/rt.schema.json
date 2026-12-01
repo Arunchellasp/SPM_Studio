@@ -88,6 +88,9 @@
         },
         {
           "$ref": "#/$defs/if"
+        },
+        {
+          "$ref": "#/$defs/call"
         }
       ]
     },
@@ -366,6 +369,52 @@
           "description": "index of the next step in this flow's steps"
         },
         "no": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "index of the next step in this flow's steps"
+        }
+      }
+    },
+    "call": {
+      "type": "object",
+      "description": "step 45: call a function from a C plugin (spm_api.h) once per cycle until it says done; spm_rt binds it by name at load and checks the arguments against its signature",
+      "additionalProperties": false,
+      "required": [
+        "i",
+        "src",
+        "op",
+        "func",
+        "args",
+        "next"
+      ],
+      "properties": {
+        "i": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "step number = index in steps"
+        },
+        "src": {
+          "type": "string",
+          "description": "editor node id (program.json) — the screens highlight the live step with it"
+        },
+        "op": {
+          "const": "CALL"
+        },
+        "func": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,46}$",
+          "description": "the function's name as its plugin registers it"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "pattern": "^(T:\\d+|K:-?\\d+(\\.\\d+)?)$"
+          },
+          "description": "in the signature's order: T:<tag id> or K:<number>"
+        },
+        "next": {
           "type": "integer",
           "minimum": 0,
           "description": "index of the next step in this flow's steps"

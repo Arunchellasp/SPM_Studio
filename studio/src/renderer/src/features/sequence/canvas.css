@@ -76,10 +76,30 @@
   justify-content: center;
   color: var(--text);
 }
-.seq-step.seq-shape-process {
+.seq-step.seq-shape-process,
+.seq-step.seq-shape-call {
   background: var(--surface);
   border: 2px solid var(--text);
   border-radius: var(--radius-input);
+}
+/* step 45 · a Call: ISO 5807 'predefined process' — the box with double sides */
+.seq-step.seq-shape-call {
+  padding: 6px 28px;
+}
+.seq-step.seq-shape-call::before,
+.seq-step.seq-shape-call::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px solid var(--text);
+}
+.seq-step.seq-shape-call::before {
+  left: 10px;
+}
+.seq-step.seq-shape-call::after {
+  right: 10px;
 }
 .seq-step .seq-outline {
   position: absolute;
@@ -115,14 +135,18 @@
   text-overflow: ellipsis;
 }
 /* parameters still open ('?'): dashed outline — to be filled in the property panel (step 25) */
-.seq-step.seq-open.seq-shape-process {
+.seq-step.seq-open.seq-shape-process,
+.seq-step.seq-open.seq-shape-call,
+.seq-step.seq-open.seq-shape-call::before,
+.seq-step.seq-open.seq-shape-call::after {
   border-style: dashed;
 }
 .seq-step.seq-open .seq-outline polygon,
 .seq-step.seq-open .seq-outline path {
   stroke-dasharray: 6 4;
 }
-.seq-step.seq-shape-process.seq-selected {
+.seq-step.seq-shape-process.seq-selected,
+.seq-step.seq-shape-call.seq-selected {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }

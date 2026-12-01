@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spm_rt VERSION 0.9.0 LANGUAGES C)
+project(spm_rt VERSION 0.10.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -77,3 +77,23 @@ if(MINGW)
   target_link_options(spm_rt_tests PRIVATE -static)
 endif()
 add_test(NAME runtime_unit COMMAND spm_rt_tests)
+
+# step 45: function plugins — the demo's SealCycle (projects/demo/functions/seal.c) and test plugins for the loader.
+# A plugin needs only include/spm_api.h. The tests load them from the build folder (SPM_PLUGIN_DIR).
+function(spm_plugin target src out_dir)
+  add_library(${target} SHARED ${src})
+  target_include_directories(${target} PRIVATE include)
+  # $<1:…>: the same folder for every configuration (MSVC would add Debug/ Release/)
+  set_target_properties(${target} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden LIBRARY_OUTPUT_DIRECTORY $<1:${out_dir}>
+                                             RUNTIME_OUTPUT_DIRECTORY $<1:${out_dir}>)
+  spm_strict(${target})
+  if(MINGW)
+    target_link_options(${target} PRIVATE -static-libgcc)
+  endif()
+endfunction()
+spm_plugin(seal ../projects/demo/functions/seal.c ${CMAKE_BINARY_DIR}/plugins/good)
+spm_plugin(old_api tests/plugins/old_api.c ${CMAKE_BINARY_DIR}/plugins/old)
+spm_plugin(no_register tests/plugins/no_register.c ${CMAKE_BINARY_DIR}/plugins/none)
+spm_plugin(bad_sig tests/plugins/bad_sig.c ${CMAKE_BINARY_DIR}/plugins/badsig)
+add_dependencies(spm_rt_tests seal old_api no_register bad_sig)
+target_compile_definitions(spm_rt_tests PRIVATE SPM_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")

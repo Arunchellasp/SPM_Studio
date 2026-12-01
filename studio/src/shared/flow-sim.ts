@@ -74,6 +74,8 @@ export class FlowRunner {
         return t < s.ms ? null : s.next
       case 'IF':
         return evalRpn(s.rpn, (id) => this.values.get(id)) ? s.yes : s.no
+      case 'CALL': // step 45: C functions run only in spm_rt — the stand-in shows the step for SIM.MOVE_MS and goes on
+        return t < SIM.MOVE_MS ? null : s.next
       case 'END':
         this.cycles += 1
         return 0 // the next part: from Start again

@@ -21,7 +21,10 @@ for (const f of ['program.json', 'tags.json'])
     console.error(`compile: no ${f} in ${dir}`)
     process.exit(2)
   }
-const r = compile(JSON.parse(readFileSync(join(dir, 'program.json'), 'utf8')), JSON.parse(readFileSync(join(dir, 'tags.json'), 'utf8')))
+// step 45: the plugins' functions, when functions/functions.json is there
+const fj = join(dir, 'functions', 'functions.json')
+const functions = existsSync(fj) ? (JSON.parse(readFileSync(fj, 'utf8')) as { functions: { name: string; sig: string; doc: string; file: string }[] }).functions : []
+const r = compile(JSON.parse(readFileSync(join(dir, 'program.json'), 'utf8')), JSON.parse(readFileSync(join(dir, 'tags.json'), 'utf8')), functions)
 if (!r.ok) {
   console.error(`compile: ${r.errors.length} ${r.errors.length === 1 ? 'error' : 'errors'} — program.rt.json not written`)
   for (const e of r.errors) console.error('  ' + describe(e))

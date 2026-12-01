@@ -8,6 +8,8 @@
  * process (project/store.ts); this stand-in only checks the file version. tools/csp-guard.test.ts keeps it so.
  */
 import demoTags from '../../../../../projects/demo/tags.json'
+import demoFunctions from '../../../../../projects/demo/functions/functions.json' // step 45: what spm_rt --functions wrote
+import { readFunctionsFile, type FunctionDef } from '@shared/functions'
 import type { MenuCommand, ProgramFile, StudioApi, TagFile } from '@shared/ipc'
 import { formatProgramFile } from '@shared/program-file'
 import { formatTagFile } from '@shared/tags-file'
@@ -35,6 +37,8 @@ export function makeSimProject(command?: SimDownload, auth?: AuthCore): Pick<Stu
   // step 27: no program.json in the demo folder; a save keeps it here, a later Open reads it back
   let programDisk: string | null = null
   const recipeDisk = new Map<string, string>(big ? [] : demoRecipes.map((r) => [r.id, formatRecipeFile(r)]))
+  const fr = readFunctionsFile(demoFunctions)
+  const functions: FunctionDef[] = big || !fr.ok ? [] : fr.file.functions // step 45: the demo's SealCycle (C runs only in spm_rt)
   return {
     project: {
       open: async () => ({
@@ -45,7 +49,8 @@ export function makeSimProject(command?: SimDownload, auth?: AuthCore): Pick<Stu
           tags: JSON.parse(disk) as TagFile,
           program: programDisk ? (JSON.parse(programDisk) as ProgramFile) : null,
           recipes: [...recipeDisk.keys()].sort().map((id) => JSON.parse(recipeDisk.get(id)!) as RecipeFile),
-          recipeErrors: []
+          recipeErrors: [],
+          functions
         }
       }),
       // step 40: like main — the values against tags.json, then 'write' recipes/<id>.json
@@ -91,7 +96,7 @@ export function makeSimProject(command?: SimDownload, auth?: AuthCore): Pick<Stu
         const denied = download ? auth?.allow('download', 'build + download') : null // a build only compiles the saved files
         if (denied) return { ok: false, stage: 'project', errors: [denied] }
         if (!programDisk) return { ok: false, stage: 'project', errors: ['no program.json yet — save the flows first'] }
-        const c = compile(JSON.parse(programDisk) as ProgramFile, JSON.parse(disk) as TagFile)
+        const c = compile(JSON.parse(programDisk) as ProgramFile, JSON.parse(disk) as TagFile, functions)
         if (!c.ok) return { ok: false, stage: 'compile', errors: c.errors.map(compileLine) }
         const file = `(browser) projects/${name}/program.rt.json`
         if (!download) return { ok: true, rt: c.rt, file, downloaded: false }

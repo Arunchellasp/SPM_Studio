@@ -1,0 +1,10 @@
+{
+	"schema":	"spm.functions/1",
+	"api":	1,
+	"functions":	[{
+			"name":	"SealCycle",
+			"sig":	"AI:temp, RECIPE|REG|K:seal_ms, DO:heater, K|REG|RECIPE:min_temp",
+			"doc":	"Heat seal one part: heater on, wait for min_temp, hold seal_ms, heater off",
+			"file":	"seal"
+		}]
+}

@@ -544,8 +544,111 @@ static StepRes h_if(Machine *m, FlowInst *f, const Step *s, uint64_t now, char *
     f->jump = rpn_eval(&m->prog->rpn[s->rpn_at], s->rpn_n, m->db) != 0.0 ? s->yes : s->no;
     return R_DONE;
 }
+
+/* ---------------------------------------------------------------- step 45: CALL — a function from a plugin (6a)
+ * The host's get / set work on the machine of the call that is running (the RT thread: one call at a time). */
+static Machine *g_hm;
+static uint64_t g_hnow;
+static char g_herr[128]; /* a host call the function was not allowed to make → the step fails with this */
+
+static const Tag *host_tag(uint16_t tag)
+{
+    if (!g_hm || !g_hm->db || tag >= g_hm->db->n) {
+        if (!g_herr[0]) snprintf(g_herr, sizeof g_herr, "tag id %u does not exist", tag);
+        return NULL;
+    }
+    return &g_hm->db->t[tag];
+}
+double host_get_f(uint16_t tag)
+{
+    const Tag *t = host_tag(tag);
+    return t ? tag_num(t) : 0.0;
+}
+int host_get_b(uint16_t tag)
+{
+    return host_get_f(tag) != 0.0;
+}
+double host_arg(const SpmArg *a)
+{
+    return a->is_tag ? host_get_f(a->tag) : a->k;
+}
+void host_set_f(uint16_t tag, double v)
+{
+    Tag *t = (Tag *)host_tag(tag);
+    if (!t) return;
+    if (!(t->kind == K_DO || t->kind == K_AO || t->kind == K_REG) || t->dtype == D_STRING || t->dtype == D_STRUCT) {
+        if (!g_herr[0]) snprintf(g_herr, sizeof g_herr, "may not write %s (a %s) — a function writes outputs (DO, AO) and registers", t->name, kind_name(t->kind));
+        return;
+    }
+    if (t->dtype == D_BOOL) {
+        t->v.i = 0;
+        t->v.b = v != 0.0;
+    } else if (t->dtype == D_REAL) t->v.f = (float)v;
+    else t->v.i = (int32_t)(v < -2147483648.0 ? -2147483648.0 : v > 2147483647.0 ? 2147483647.0 : v + (v < 0 ? -0.5 : 0.5));
+}
+void host_set_b(uint16_t tag, int v)
+{
+    host_set_f(tag, v ? 1.0 : 0.0);
+}
+uint64_t host_now_ms(void)
+{
+    return g_hnow / 1000u;
+}
+void host_alarm(uint16_t tag)
+{
+    const Tag *t = host_tag(tag);
+    if (!t) return;
+    if (t->kind != K_ALARM) {
+        if (!g_herr[0]) snprintf(g_herr, sizeof g_herr, "alarm(%s): %s is a %s, not an ALARM", t->name, t->name, kind_name(t->kind));
+        return;
+    }
+    const AlarmTagDef *a = t->alarm;
+    if (alarm_has(&g_hm->alarms, a->code)) return;
+    emit_alarm_full(g_hm, AL_RAISE, a->code, a->text, a->priority, NULL); /* with the tag's reaction, as a WAIT timeout */
+    PackState next;
+    char r[160];
+    if (a->reaction == AR_PAUSE && !pack_command(g_hm->state, PC_HOLD, &next, r, sizeof r)) set_state(g_hm, next, g_hnow);
+    if (a->reaction == AR_STOP && !pack_command(g_hm->state, PC_STOP, &next, r, sizeof r)) set_state(g_hm, next, g_hnow);
+    if (a->reaction == AR_ABORT && !pack_abort(g_hm->state, &next)) set_state(g_hm, next, g_hnow);
+}
+const char *host_tag_name(uint16_t tag)
+{
+    const Tag *t = host_tag(tag);
+    return t ? t->name : "?";
+}
+
+static StepRes h_call(Machine *m, FlowInst *f, const Step *s, uint64_t now, char *why, size_t cap)
+{
+    const FuncDef *d = &g_funcs.f[s->func];
+    SpmCall c;
+    c.first = !f->entered;
+    if (c.first) { /* the step begins (also again after Hold / Stop): fresh memory */
+        memset(f->fmem, 0, sizeof f->fmem);
+        f->entered = 1;
+    }
+    c.flow = (uint16_t)(f - m->inst);
+    c.mem = f->fmem;
+    char said[160] = "";
+    c.why = said;
+    c.why_cap = sizeof said;
+    g_hm = m;
+    g_hnow = now;
+    g_herr[0] = 0;
+    SpmRes r = d->fn(&c, &m->prog->args[s->arg_at], s->arg_n);
+    g_hm = NULL;
+    if (g_herr[0]) {
+        snprintf(why, cap, "%s (%s): %s", d->name, d->file, g_herr);
+        return R_ERR;
+    }
+    if (r == SPM_DONE) return R_DONE;
+    if (r == SPM_BUSY) return R_BUSY;
+    said[sizeof said - 1] = 0;
+    snprintf(why, cap, "%s: %s", d->name, said[0] ? said : r == SPM_ERR ? "failed (no reason given)" : "returned an unknown result");
+    return R_ERR;
+}
+
 static const StepFn STEP_FN[SO__N] = {[SO_START] = h_start, [SO_END] = h_end, [SO_WAIT_DI] = h_wait_di, [SO_SET_DO] = h_set_do,
-                                      [SO_MOVE_ABS] = h_move_abs, [SO_DELAY] = h_delay, [SO_IF] = h_if};
+                                      [SO_MOVE_ABS] = h_move_abs, [SO_DELAY] = h_delay, [SO_IF] = h_if, [SO_CALL] = h_call};
 
 void machine_bind(Machine *m, TagDB *db, Card *card)
 {
@@ -586,7 +689,7 @@ int prog_load_file(const char *path, const TagDB *db, Prog **out, Err *e)
     memset(&meta, 0, sizeof meta); /* MSVC C4701 */
     char code[8] = "";
     Err why = {""};
-    if (!rc && (prog_verify(rt, &meta, code, &why) || prog_build(rt, db, out, code, &why)))
+    if (!rc && (prog_verify(rt, &meta, code, &why) || prog_build(rt, db, &g_funcs, out, code, &why)))
         rc = err_set(e, 7, "%s refused (%s): %s", path, code, why.msg);
     if (!rc) (*out)->meta = meta;
     cJSON_Delete(rt);

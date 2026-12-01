@@ -9,7 +9,11 @@
   "log": "logs/spm_rt.log",
   "ws_port": 7600,
   "stats_s": 10,
-  "sim": { "cylinder_ms": 200, "demo_alarms": true },
+  "sim": {
+    "cylinder_ms": 200,
+    "demo_alarms": true,
+    "heaters": [{ "out": "DO_S2_HeaterOn", "temp": "AI_Sealer_Temp", "ambient": 25, "max": 230, "tau_ms": 1500 }]
+  },
   "production": {
     "part_flow": "S1_Main",
     "ideal_cycle_ms": 1800,

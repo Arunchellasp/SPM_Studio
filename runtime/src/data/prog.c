@@ -140,7 +140,68 @@ int prog_verify(const cJSON *rt, RtProg *out, char code[8], Err *e)
 }
 
 /* ---------------------------------------------------------------- step 37: the step table */
-const char *const STEP_OP_NAMES[SO__N] = {"START", "END", "WAIT_DI", "SET_DO", "MOVE_ABS", "DELAY", "IF"};
+const char *const STEP_OP_NAMES[SO__N] = {"START", "END", "WAIT_DI", "SET_DO", "MOVE_ABS", "DELAY", "IF", "CALL"};
+
+/* ---------------------------------------------------------------- step 45: function signatures */
+static const char *const ACC_NAMES[] = {"DI", "DO", "AI", "AO", "AXIS", "POINT", "REG", "TIMER", "COUNTER", "ALARM", "RECIPE", "UDT", "K"};
+
+int func_sig_parse(const char *sig, FuncDef *d, Err *e)
+{
+    d->n = 0;
+    const char *p = sig ? sig : "";
+    while (*p == ' ') p++;
+    if (!*p) return 0; /* no arguments */
+    for (;;) {
+        if (d->n >= SPM_ARGS_MAX) return err_set(e, 1, "more than %d arguments", SPM_ARGS_MAX);
+        uint16_t acc = 0;
+        for (;;) { /* KINDS: one or more names joined with '|' */
+            while (*p == ' ') p++;
+            size_t len = 0;
+            while ((p[len] >= 'A' && p[len] <= 'Z')) len++;
+            int k = -1;
+            for (int q = 0; q <= K__N; q++)
+                if (strlen(ACC_NAMES[q]) == len && !strncmp(p, ACC_NAMES[q], len)) k = q;
+            if (k < 0 || k == K_UDT) return err_set(e, 1, "argument %u: \"%.*s\" is not DI, DO, AI, AO, REG, RECIPE, COUNTER, TIMER, ALARM, POINT, AXIS or K", d->n + 1, (int)(len ? len : 1), p);
+            acc |= (uint16_t)(1u << k);
+            p += len;
+            if (*p != '|') break;
+            p++;
+        }
+        if (*p != ':') return err_set(e, 1, "argument %u: KINDS:name expected (e.g. \"AI:temp\")", d->n + 1);
+        p++;
+        size_t len = 0;
+        while (p[len] && p[len] != ',' && p[len] != ' ') len++;
+        if (!len || len >= sizeof d->arg[0]) return err_set(e, 1, "argument %u: a name of 1 … %u characters", d->n + 1, (unsigned)sizeof d->arg[0] - 1);
+        memcpy(d->arg[d->n], p, len);
+        d->arg[d->n][len] = 0;
+        d->accept[d->n++] = acc;
+        p += len;
+        while (*p == ' ') p++;
+        if (!*p) return 0;
+        if (*p != ',') return err_set(e, 1, "argument %u: ',' expected after \"%s\"", d->n, d->arg[d->n - 1]);
+        p++;
+    }
+}
+
+int func_find(const FuncTab *t, const char *name)
+{
+    for (uint16_t i = 0; t && i < t->n; i++)
+        if (str_eq(t->f[i].name, name)) return i;
+    return -1;
+}
+
+const char *func_accept_text(uint16_t acc, char *buf, size_t cap)
+{
+    int n = 0, m = 0;
+    for (int q = 0; q <= K__N; q++) m += (acc >> q) & 1;
+    buf[0] = 0;
+    for (int q = 0, i = 0; q <= K__N && (size_t)n < cap; q++)
+        if ((acc >> q) & 1) {
+            i++;
+            n += snprintf(buf + n, cap - (size_t)n, "%s%s", i == 1 ? "" : i == m ? " or " : ", ", q == K__N ? "a number" : ACC_NAMES[q]);
+        }
+    return buf;
+}
 static const char *const RPN_OPS[RK__N] = {"", "", "NOT", "NEG", "AND", "OR", "EQ", "NE", "LT", "LE", "GT", "GE", "ADD", "SUB", "MUL", "DIV"};
 
 double tag_num(const Tag *t)
@@ -195,7 +256,7 @@ static int int_of(const cJSON *o, const char *key, long lo, long hi, long *out)
     return 0;
 }
 
-int prog_build(const cJSON *rt, const TagDB *db, Prog **out, char code[8], Err *e)
+int prog_build(const cJSON *rt, const TagDB *db, const FuncTab *ft, Prog **out, char code[8], Err *e)
 {
     *out = NULL;
     snprintf(code, 8, "PROGRAM");
@@ -211,7 +272,7 @@ int prog_build(const cJSON *rt, const TagDB *db, Prog **out, char code[8], Err *
     int nf = cJSON_GetArraySize(flows);
     if (nf > FLOW_MAX) return err_set(e, 1, "%d flows — the runtime runs at most %d", nf, FLOW_MAX);
     /* sizes first: one block for everything */
-    size_t n_steps = 0, n_tok = 0, n_text = 0;
+    size_t n_steps = 0, n_tok = 0, n_text = 0, n_args = 0;
     for (const cJSON *f = flows->child; f; f = f->next) {
         const cJSON *nm = cJSON_GetObjectItemCaseSensitive(f, "name"), *steps = cJSON_GetObjectItemCaseSensitive(f, "steps");
         n_text += (cJSON_IsString(nm) ? strlen(nm->valuestring) : 0) + 16;
@@ -220,15 +281,17 @@ int prog_build(const cJSON *rt, const TagDB *db, Prog **out, char code[8], Err *
             const cJSON *src = cJSON_GetObjectItemCaseSensitive(s, "src");
             n_text += (cJSON_IsString(src) ? strlen(src->valuestring) : 0) + 16;
             n_tok += (size_t)cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s, "rpn"));
+            n_args += (size_t)cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s, "args"));
         }
     }
     Arena a;
-    if (arena_init(&a, sizeof(Prog) + 16 + n_steps * (sizeof(Step) + 8) + n_tok * (sizeof(RpnTok) + 8) + n_text + 64))
+    if (arena_init(&a, sizeof(Prog) + 16 + n_steps * (sizeof(Step) + 8) + n_tok * (sizeof(RpnTok) + 8) + n_args * (sizeof(SpmArg) + 8) + n_text + 96))
         return err_set(e, 1, "out of memory");
     Prog *p = (Prog *)arena_push(&a, sizeof(Prog)); /* first: p == the block */
     p->steps = (Step *)arena_push(&a, sizeof(Step) * (n_steps ? n_steps : 1));
     p->rpn = (RpnTok *)arena_push(&a, sizeof(RpnTok) * (n_tok ? n_tok : 1));
-    uint32_t at = 0, tok = 0;
+    p->args = (SpmArg *)arena_push(&a, sizeof(SpmArg) * (n_args ? n_args : 1));
+    uint32_t at = 0, tok = 0, narg = 0;
     int rc = 0, fi = 0;
     for (const cJSON *f = flows->child; !rc && f; f = f->next, fi++) {
         const cJSON *nm = cJSON_GetObjectItemCaseSensitive(f, "name"), *steps = cJSON_GetObjectItemCaseSensitive(f, "steps");
@@ -398,6 +461,59 @@ int prog_build(const cJSON *rt, const TagDB *db, Prog **out, char code[8], Err *
                 }
                 if (!rc && depth != 1) BAD("flow \"%s\" step %d (%s): RPN leaves %d values (must be 1)", where, si, st->src, depth);
                 st->rpn_n = (uint16_t)(tok - st->rpn_at);
+                break;
+            }
+            case SO_CALL: { /* step 45: a function from a plugin — by name, every argument against its signature */
+                const cJSON *fn = cJSON_GetObjectItemCaseSensitive(s, "func"), *args = cJSON_GetObjectItemCaseSensitive(s, "args");
+                int fi2 = cJSON_IsString(fn) ? func_find(ft, fn->valuestring) : -1;
+                if (fi2 < 0) {
+                    BAD("flow \"%s\" step %d (%s): no function \"%s\" — no plugin in the functions folder registers it (%u functions loaded)", where, si,
+                        st->src, cJSON_IsString(fn) ? fn->valuestring : "?", ft ? ft->n : 0);
+                    break;
+                }
+                const FuncDef *d = &ft->f[fi2];
+                int na = cJSON_IsArray(args) ? cJSON_GetArraySize(args) : -1;
+                if (na != d->n) {
+                    BAD("flow \"%s\" step %d (%s): %s takes %u arguments (%s), not %d", where, si, st->src, d->name, d->n, d->sig, na < 0 ? 0 : na);
+                    break;
+                }
+                st->func = (uint16_t)fi2;
+                st->arg_at = narg;
+                st->arg_n = (uint8_t)na;
+                int q = 0;
+                for (const cJSON *x = args->child; !rc && x; x = x->next, q++) {
+                    SpmArg *g = &p->args[narg++];
+                    const char *w = cJSON_IsString(x) ? x->valuestring : "";
+                    char *end, acc[96];
+                    if (w[0] == 'T' && w[1] == ':') {
+                        long tid = strtol(w + 2, &end, 10);
+                        if (*end || !w[2] || tid < 0 || tid >= db->n) {
+                            BAD("flow \"%s\" step %d (%s): %s argument %s: \"%s\" is not a tag id", where, si, st->src, d->name, d->arg[q], w);
+                            break;
+                        }
+                        if (!((d->accept[q] >> db->t[tid].kind) & 1)) {
+                            BAD("flow \"%s\" step %d (%s): %s argument %s: %s is a %s — it takes %s", where, si, st->src, d->name, d->arg[q], db->t[tid].name,
+                                kind_name(db->t[tid].kind), func_accept_text(d->accept[q], acc, sizeof acc));
+                            break;
+                        }
+                        g->is_tag = 1;
+                        g->tag = (uint16_t)tid;
+                    } else if (w[0] == 'K' && w[1] == ':') {
+                        g->k = strtod(w + 2, &end);
+                        if (*end || !w[2]) {
+                            BAD("flow \"%s\" step %d (%s): %s argument %s: \"%s\" is not a number", where, si, st->src, d->name, d->arg[q], w);
+                            break;
+                        }
+                        if (!(d->accept[q] & ACC_K)) {
+                            BAD("flow \"%s\" step %d (%s): %s argument %s takes %s, not a number", where, si, st->src, d->name, d->arg[q],
+                                func_accept_text(d->accept[q], acc, sizeof acc));
+                            break;
+                        }
+                    } else {
+                        BAD("flow \"%s\" step %d (%s): %s argument %d: \"%s\" is neither T:<tag id> nor K:<number>", where, si, st->src, d->name, q + 1, w);
+                        break;
+                    }
+                }
                 break;
             }
             default: break;

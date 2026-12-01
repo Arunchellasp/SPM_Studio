@@ -86,7 +86,8 @@
             "wait_di",
             "set_do",
             "delay",
-            "if"
+            "if",
+            "call"
           ],
           "description": "node type = op of the step table in lower case (Software implementation › 4a); more types join with their steps"
         },
@@ -101,7 +102,7 @@
         },
         "p": {
           "type": "object",
-          "description": "parameters of the type (e.g. wait_di: tag, value, timeout_ms, alarm) — checked by the editor and the compiler",
+          "description": "parameters of the type (e.g. wait_di: tag, value, timeout_ms, alarm; step 45 call: func, args = tag names or numbers in the function's order) — checked by the editor and the compiler",
           "additionalProperties": true
         },
         "name": {

@@ -23,6 +23,7 @@ import { formatProgramFile } from '@shared/program-file'
 import { makeTagChecker } from '@shared/tags-schema'
 import { formatTagFile } from '@shared/tags-file'
 import { checkTags, issueText } from '@shared/tags-rules'
+import { readFunctionsFile, type FunctionDef } from '@shared/functions'
 
 export const TAGS_FILE = 'tags.json'
 export const PROGRAM_FILE = 'program.json'
@@ -79,7 +80,39 @@ export async function openProject(dir: string): Promise<ProjectOpenResult> {
   // flow problems the same way: N02 shows badges (step 26)
   // step 40: recipes/*.json — optional; a bad file does not block the project, it is named in recipeErrors
   const { recipes, errors: recipeErrors } = await readRecipes(dir)
-  return { ok: true, project: { name: basename(dir), dir, tags: data as TagFile, program, recipes, recipeErrors } }
+  const { functions, error: functionsError } = await readFunctions(dir) // step 45
+  return {
+    ok: true,
+    project: {
+      name: basename(dir),
+      dir,
+      tags: data as TagFile,
+      program,
+      recipes,
+      recipeErrors,
+      functions,
+      ...(functionsError ? { functionsError } : {})
+    }
+  }
+}
+
+export const FUNCTIONS_FILE = 'functions/functions.json'
+/** step 45: functions/functions.json (spm_rt --functions functions) — optional; a bad file is named, not fatal */
+export async function readFunctions(dir: string): Promise<{ functions: FunctionDef[]; error?: string }> {
+  let text: string
+  try {
+    text = await readFile(join(dir, FUNCTIONS_FILE), 'utf8')
+  } catch {
+    return { functions: [] } // no plugins built: a project without functions
+  }
+  let o: unknown
+  try {
+    o = JSON.parse(text)
+  } catch (e) {
+    return { functions: [], error: `${FUNCTIONS_FILE} is not valid JSON: ${(e as Error).message}` }
+  }
+  const r = readFunctionsFile(o)
+  return r.ok ? { functions: r.file.functions } : { functions: [], error: `${FUNCTIONS_FILE}: ${r.error}` }
 }
 
 /** step 40: every recipes/<id>.json that passes its schema and whose name matches its id, sorted by id */

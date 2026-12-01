@@ -10,7 +10,8 @@
  * Step 37: the flow engine — program.rt.json (loaded at start-up, or downloaded) runs in EXECUTE, one step table per flow.
  * Step 42: N08 Trace — up to 8 signals sampled every cycle, sent to the studio as binary frames.
  * Step 43: N09 Data — the production logger: parts, states, alarms into production.db (SQLite, plog.c).
- *   exit codes: 1 config · 2 tags · 3 card · 4 I/O map · 5 RT thread · 6 WebSocket port · 7 program.rt.json refused
+ * Step 45: function plugins — every *.dll / *.so in functions/ (spm_api.h); flows call them with CALL steps.
+ *   exit codes: 1 config · 2 tags · 3 card · 4 I/O map · 5 RT thread · 6 WebSocket port · 7 program.rt.json refused · 8 a plugin refused
  */
 #ifdef _WIN32
 #ifndef _CRT_SECURE_NO_WARNINGS
@@ -122,10 +123,21 @@ int main(int argc, char **argv)
         if (str_eq(argv[i], "--version") || str_eq(argv[i], "-v")) {
             printf("spm_rt %s\n", SPM_RT_VERSION);
             return 0;
+        } else if (str_eq(argv[i], "--functions") && i + 1 < argc) { /* step 45: load the plugins of a folder, print functions.json */
+            Err fe = {""};
+            if (plugins_load(argv[i + 1], NULL, &fe)) {
+                fprintf(stderr, "spm_rt --functions: %s\n", fe.msg);
+                return 8;
+            }
+            char *json = plugins_json();
+            printf("%s\n", json ? json : "{}");
+            free(json);
+            return 0;
         } else if (str_eq(argv[i], "--seconds") && i + 1 < argc)
             seconds = atof(argv[++i]);
         else if (str_eq(argv[i], "--help") || str_eq(argv[i], "-h")) {
-            printf("spm_rt [config.json] [--seconds N] [--version]\n");
+            printf("spm_rt [config.json] [--seconds N] [--version]\n"
+                   "spm_rt --functions <folder>   load the plugins there, print functions.json (for the studio)\n");
             return 0;
         } else
             cfg_path = argv[i];
@@ -139,8 +151,8 @@ int main(int argc, char **argv)
     if (tagdb_load(g.cfg.tags_path, &g.arena, &g.tags, &e)) return fail(2, &e);
     if (card_open(&g.card, &g.cfg, &e)) return fail(3, &e);
     if (io_map_bind(&g.tags, &g.card, &g.arena, &g.io, &e)) return fail(4, &e);
-    logf_("tags %u from %s (tags_crc %08X) · I/O %u in, %u out · card %s · %u cylinder(s) in the sim model", g.tags.n, g.cfg.tags_path,
-          g.tags.crc, g.io.n_in, g.io.n_out, g.card.vt->name, ((SimCard *)g.card.impl)->n_cyl);
+    logf_("tags %u from %s (tags_crc %08X) · I/O %u in, %u out · card %s · %u cylinder(s), %u heater(s) in the sim model", g.tags.n,
+          g.cfg.tags_path, g.tags.crc, g.io.n_in, g.io.n_out, g.card.vt->name, ((SimCard *)g.card.impl)->n_cyl, ((SimCard *)g.card.impl)->n_heat);
 
     static char points_path[SPM_PATH_MAX]; /* step 39: taught points, next to config.json */
     os_join(g.cfg.dir, "points.json", points_path, sizeof points_path);
@@ -163,6 +175,7 @@ int main(int argc, char **argv)
         if (g.tags.t[ng].dtype != D_BOOL) return fail(2, &(Err){"config.json: production.ng_tag must be a BOOL tag (TRUE = NG)"});
         g.machine.ng_tag = ng;
     }
+    if (plugins_load(g.cfg.functions_dir, logf_, &e)) return fail(8, &e); /* step 45: before the program — CALL steps bind to them */
     Prog *prog = NULL;
     int prc = prog_load_file(g.cfg.program_path, &g.tags, &prog, &e);
     if (prc > 1) return fail(7, &e);

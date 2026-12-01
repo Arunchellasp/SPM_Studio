@@ -4,9 +4,10 @@
  * and save it to program.json (step 27).
  */
 import type { Connection, Edge, Node } from '@xyflow/react'
+import { callSummary, parseSig, type ArgValue, type FunctionDef } from '@shared/functions'
 
 /** node types (Software implementation › 4a); the names are those of program.json (4c) */
-export type StepKind = 'move_abs' | 'wait_di' | 'set_do' | 'delay' | 'if'
+export type StepKind = 'move_abs' | 'wait_di' | 'set_do' | 'delay' | 'if' | 'call'
 export type FlowNodeKind = 'start' | 'end' | StepKind
 
 /** parameters per type — 'p' in program.json; empty strings = not chosen yet (property panel: step 25) */
@@ -17,6 +18,8 @@ export interface StepParams {
   delay: { ms: number }
   /** step 26: the condition (flow-expr.ts); yes / no are the two links out */
   if: { expr: string }
+  /** step 45: a function from a C plugin (functions/functions.json) and its arguments — tag names or numbers */
+  call: { func: string; args: ArgValue[] }
 }
 
 export interface FlowNodeData extends Record<string, unknown> {
@@ -37,8 +40,8 @@ export interface StepDef {
   type: StepKind
   title: string
   op: string
-  shape: 'process' | 'condition' | 'delay' | 'decision'
-  icon: 'motion' | 'wait' | 'output' | 'delay' | 'decision'
+  shape: 'process' | 'condition' | 'delay' | 'decision' | 'call'
+  icon: 'motion' | 'wait' | 'output' | 'delay' | 'decision' | 'function'
   done: string
 }
 
@@ -50,7 +53,20 @@ export const STEP_DEFS: StepDef[] = [
   { type: 'if', title: 'Decision', op: 'IF', shape: 'decision', icon: 'decision', done: 'evaluated in one cycle → yes or no' }
 ]
 
-export const stepDef = (t: StepKind): StepDef => STEP_DEFS.find((d) => d.type === t)!
+/**
+ * step 45: a Call (ISO 5807 'predefined process': a box with double sides). Not in STEP_DEFS — the palette offers one
+ * entry per function of the project (functions/functions.json), not an empty Call.
+ */
+export const CALL_DEF: StepDef = {
+  type: 'call',
+  title: 'Function',
+  op: 'CALL',
+  shape: 'call',
+  icon: 'function',
+  done: 'the function says done'
+}
+
+export const stepDef = (t: StepKind): StepDef => (t === 'call' ? CALL_DEF : STEP_DEFS.find((d) => d.type === t)!)
 
 /** a new step's parameters: safe values, tags still to be chosen */
 export function defaultParams<K extends StepKind>(type: K): StepParams[K] {
@@ -59,7 +75,8 @@ export function defaultParams<K extends StepKind>(type: K): StepParams[K] {
     wait_di: { tag: '', value: true, timeout_ms: 5000, alarm: '' },
     set_do: { tag: '', value: true },
     delay: { ms: 500 },
-    if: { expr: '' }
+    if: { expr: '' },
+    call: { func: '', args: [] }
   }
   return structuredClone(d[type])
 }
@@ -87,6 +104,10 @@ export function summary(type: FlowNodeKind, p: FlowNodeData['p']): string {
       return `DELAY ${seconds((p as StepParams['delay']).ms)}`
     case 'if':
       return `IF ${or((p as StepParams['if']).expr.trim(), 'condition?')}`
+    case 'call': {
+      const q = p as StepParams['call']
+      return callSummary(q.func, q.args)
+    }
     default:
       return ''
   }
@@ -108,12 +129,18 @@ export function nextId(nodes: FlowNode[]): string {
 export const snap = (v: number): number => Math.round(v / GRID) * GRID
 
 /** a new step node; without a drop position it goes below the lowest node */
-export function makeStep(type: StepKind | Terminal, nodes: FlowNode[], at?: { x: number; y: number }): FlowNode {
+export function makeStep(type: StepKind | Terminal, nodes: FlowNode[], at?: { x: number; y: number }, fn?: FunctionDef): FlowNode {
   const below = { x: 0, y: Math.max(0, ...nodes.map((n) => n.position.y)) + GRID * 6 }
   const pos = { x: snap((at ?? below).x), y: snap((at ?? below).y) }
   // step 26: more Start / End from the palette (a second End is fine, a second Start is a problem the rules show)
   if (type === 'start' || type === 'end')
     return { id: nextId(nodes), type, position: pos, data: { label: type === 'start' ? 'Start' : 'End' } }
+  if (type === 'call' && fn) {
+    // step 45: the function's name is the node's title; one empty argument per entry of its signature
+    const sig = parseSig(fn.sig)
+    const p: StepParams['call'] = { func: fn.name, args: sig.ok ? sig.args.map(() => '') : [] }
+    return { id: nextId(nodes), type, position: pos, data: { label: fn.name, p } }
+  }
   return { id: nextId(nodes), type, position: pos, data: { label: stepDef(type).title, p: defaultParams(type) } }
 }
 

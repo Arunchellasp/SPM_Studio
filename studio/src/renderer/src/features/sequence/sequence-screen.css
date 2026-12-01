@@ -123,6 +123,21 @@
 .seq-pal-process {
   border-radius: 3px;
 }
+/* step 45: a function — the double-sided box, like the node */
+.seq-pal-call {
+  border-radius: 3px;
+  border-left-width: 4px;
+  border-right-width: 4px;
+  border-left-style: double;
+  border-right-style: double;
+}
+.seq-functions {
+  margin-top: 12px;
+}
+.seq-pal-head {
+  margin: 0 0 6px;
+  font-weight: 700;
+}
 .seq-pal-condition {
   clip-path: polygon(20% 0, 80% 0, 100% 50%, 80% 100%, 20% 100%, 0 50%);
   background: var(--text);

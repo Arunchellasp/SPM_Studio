@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "../base/base_inc.h"
 #include "../../third_party/cjson/cJSON.h"
+#include "../../include/spm_api.h"
 
 /* ---------------------------------------------------------------- config.json */
 #define SPM_PATH_MAX 512
@@ -28,6 +29,14 @@ typedef struct RtConfig {
     char prod_ng[48];                /* a BOOL tag: TRUE at END = the part is NG; default "" = every part OK */
     char prod_record[8][48];         /* tags whose values are kept with each part (traceability), up to 8 */
     uint8_t prod_n_record;
+    /* step 45 · function plugins: every *.dll / *.so in this folder (default functions/, next to config.json) */
+    char functions_dir[SPM_PATH_MAX];
+    /* step 45 · SimCard heaters: the AI follows its DO (first order to max when on, back to ambient when off) */
+    struct SimHeater {
+        char out[48], temp[48];
+        float ambient, max, tau_ms;
+    } sim_heat[4];
+    uint8_t sim_n_heat;
 } RtConfig;
 int cfg_load(const char *path, RtConfig *cfg, Err *e);
 
@@ -121,7 +130,7 @@ int prog_verify(const cJSON *rt, RtProg *out, char code[8], Err *e);
 #define FLOW_MAX 32
 #define RPN_STACK 32
 #define NO_TAG 0xFFFFu
-typedef enum StepOp { SO_START, SO_END, SO_WAIT_DI, SO_SET_DO, SO_MOVE_ABS, SO_DELAY, SO_IF, SO__N } StepOp;
+typedef enum StepOp { SO_START, SO_END, SO_WAIT_DI, SO_SET_DO, SO_MOVE_ABS, SO_DELAY, SO_IF, SO_CALL, SO__N } StepOp;
 typedef enum RpnKind { RK_TAG, RK_K, RK_NOT, RK_NEG, RK_AND, RK_OR, RK_EQ, RK_NE, RK_LT, RK_LE, RK_GT, RK_GE, RK_ADD, RK_SUB, RK_MUL, RK_DIV, RK__N } RpnKind;
 typedef struct RpnTok {
     uint8_t k;
@@ -136,6 +145,9 @@ typedef struct Step {
     float target;     /* MOVE_ABS: the point's value for this axis (resolved at load) */
     uint32_t rpn_at;  /* IF: first token in Prog.rpn */
     uint16_t rpn_n;
+    uint16_t func;    /* step 45 · CALL: index in the FuncTab */
+    uint8_t arg_n;    /* CALL: its arguments, from Prog.args[arg_at] */
+    uint32_t arg_at;
     const char *src;  /* editor node id, for messages */
 } Step;
 typedef struct FlowDef {
@@ -149,12 +161,34 @@ typedef struct Prog { /* one malloc'd block: free(prog) frees it all */
     FlowDef flow[FLOW_MAX];
     Step *steps;
     RpnTok *rpn;
+    SpmArg *args; /* step 45: the arguments of every CALL */
 } Prog;
+
+/* ---------------------------------------------------------------- step 45: functions from plugins (6a / 6b)
+ * feat/plugin.c fills the table from the plugins' spm_register(); prog_build binds CALL steps to it by name. */
+#define FUNC_MAX 64
+#define ACC_K (1u << K__N) /* the argument may be a number */
+typedef struct FuncDef {
+    char name[48], doc[128], sig[192], file[96];
+    SpmFunc fn;
+    uint8_t n;
+    uint16_t accept[SPM_ARGS_MAX]; /* one bit per TagKind, and ACC_K */
+    char arg[SPM_ARGS_MAX][24];
+} FuncDef;
+typedef struct FuncTab {
+    FuncDef f[FUNC_MAX];
+    uint16_t n;
+} FuncTab;
+/* "AI:temp, RECIPE|REG|K:seal_ms" → d->n, d->accept, d->arg; 0 = ok, else the reason in e */
+int func_sig_parse(const char *sig, FuncDef *d, Err *e);
+int func_find(const FuncTab *t, const char *name); /* index, or -1 */
+/* the kinds an argument accepts, in words: "AI", "RECIPE, REG or a number" */
+const char *func_accept_text(uint16_t acc, char *buf, size_t cap);
 extern const char *const STEP_OP_NAMES[SO__N];
 /* checked program.rt.json → step table, against the loaded tags (ids, kinds, limits, RPN depth).
  * Done once at download on the comm side, so the RT cycle never meets a bad step.
  * 0 = ok; else code "TAGS" (built for other tags) or "PROGRAM" and the reason in e. */
-int prog_build(const cJSON *rt, const TagDB *db, Prog **out, char code[8], Err *e);
+int prog_build(const cJSON *rt, const TagDB *db, const FuncTab *ft, Prog **out, char code[8], Err *e);
 /* RPN on the tag values (the studio's evalRpn): the step table was checked, so this cannot fail */
 double rpn_eval(const RpnTok *t, uint16_t n, const TagDB *db);
 double tag_num(const Tag *t); /* BOOL → 0 / 1, INT / DINT, REAL */

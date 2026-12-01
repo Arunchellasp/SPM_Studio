@@ -257,6 +257,7 @@ static void test_U35_7_rt_thread_runs_the_cycle_every_period_and_hands_over_stat
 #include "test_alarm.c"
 #include "test_trace.c"
 #include "test_plog.c"
+#include "test_plugin.c"
 
 int main(void)
 {
@@ -320,5 +321,9 @@ int main(void)
     RUN_TEST(test_U43_2_end_of_the_part_flow_is_one_part_with_cycle_time_and_ng);
     RUN_TEST(test_U43_3_production_db_tables_rows_commit_per_second_off_rows);
     RUN_TEST(test_U43_4_the_comm_side_writes_operator_and_recipe);
+    RUN_TEST(test_U45_1_plugin_load_and_version_check);
+    RUN_TEST(test_U45_2_call_steps_bound_by_name_and_checked_against_the_signature);
+    RUN_TEST(test_U45_3_sealcycle_from_a_flow_on_the_simcard);
+    RUN_TEST(test_U45_4_what_a_function_may_not_do);
     return UNITY_END();
 }

@@ -114,6 +114,10 @@ export interface ProjectInfo {
   /** step 40: recipes/*.json, by id; files that fail their schema are left out and named in recipeErrors */
   recipes?: import('./recipes').RecipeFile[]
   recipeErrors?: string[]
+  /** step 45: functions/functions.json — the C plugins' functions (palette, compiler); none = no plugins built */
+  functions?: import('./functions').FunctionDef[]
+  /** why functions.json was not used (it is then left out; the program's Calls show what is missing) */
+  functionsError?: string
 }
 
 /** cancelled = the user closed the folder dialog; errors = why the folder could not be opened */

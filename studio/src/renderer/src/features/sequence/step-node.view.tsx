@@ -21,7 +21,7 @@ export function StepNode({ id, type, data, selected }: NodeProps<FlowNode>): Rea
       aria-label={`${data.name || def.title}: ${text}`}
       data-kind={def.title}
     >
-      {def.shape !== 'process' && (
+      {def.shape !== 'process' && def.shape !== 'call' && (
         <svg className="seq-outline" viewBox="0 0 260 54" preserveAspectRatio="none" aria-hidden="true">
           {def.shape === 'condition' ? (
             <polygon points="18,1 242,1 259,27 242,53 18,53 1,27" />
@@ -33,7 +33,7 @@ export function StepNode({ id, type, data, selected }: NodeProps<FlowNode>): Rea
       <Handle type="target" position={Position.Top} aria-label="link in" />
       <div className="seq-step-title">
         <Icon name={def.icon} />
-        <span>{data.name || def.title}</span>
+        <span>{data.name || (type === 'call' && (data.p as { func?: string }).func) || def.title}</span>
       </div>
       <div className="seq-step-sum" title={text}>
         {text}

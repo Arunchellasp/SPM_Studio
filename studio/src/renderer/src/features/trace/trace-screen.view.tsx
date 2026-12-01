@@ -37,7 +37,7 @@ import './trace.css'
 export function TraceScreen({ screen }: { screen: ScreenDef }): React.JSX.Element {
   const project = useProject((s) => s.project)
   const openProject = useProject((s) => s.open)
-  const tp = useMemo(() => traceProject(project?.tags, project?.program), [project])
+  const tp = useMemo(() => traceProject(project?.tags, project?.program, project?.functions), [project])
   const form = useTrace((s) => s.form)
   const picked = form.picked
   const keys = picked ?? defaultPick(tp.signals)
